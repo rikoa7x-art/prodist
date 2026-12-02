@@ -1,6 +1,9 @@
 import React from 'react';
 import {
   MousePointer,
+  SquareDashedMousePointer,
+  Move,
+  CheckSquare,
   Route,
   Minus,
   Radio,
@@ -106,8 +109,12 @@ export default function MainDrawingToolbar({
   splitInsertOption,
   setSplitInsertOption,
   selectedAsset,
+  selectedCount = 0,
+  onSelectAll,
+  onClearSelection,
   onOpenEditAttributeModal,
   onActivateVertexEdit,
+  onToggleMoveSelection,
   onDeleteAction,
   canUndo,
   canRedo,
@@ -153,9 +160,17 @@ export default function MainDrawingToolbar({
           <ToolButton
             active={mode === 'view'}
             onClick={() => setMode('view')}
-            title="Mode Pilih Objek & Geser Peta (Pintasan: V / Esc)"
+            title="Mode Pilih & Geser Peta (Pintasan: V • Tahan Shift+Drag untuk blok kotak area)"
             icon={MousePointer}
             label="Pilih"
+          />
+          <ToolButton
+            active={mode === 'box_select'}
+            onClick={() => setMode(mode === 'box_select' ? 'view' : 'box_select')}
+            title="Mode Pilih Area / Desain: Klik & seret kotak langsung di peta untuk memilih banyak objek sekaligus (Pintasan: B)"
+            icon={SquareDashedMousePointer}
+            label="Pilih Area"
+            badge={selectedCount > 1 ? selectedCount : null}
           />
           <ToolButton
             active={isDrawingRoad}
@@ -193,6 +208,18 @@ export default function MainDrawingToolbar({
             Edit
           </span>
           <ToolButton
+            active={mode === 'move_selection'}
+            disabled={selectedCount === 0}
+            onClick={onToggleMoveSelection}
+            title={
+              selectedCount > 0
+                ? `Geser Bersama ${selectedCount} Objek Terpilih di Peta (Pintasan: G)`
+                : 'Pilih satu atau beberapa objek terlebih dahulu untuk digeser bersama'
+            }
+            icon={Move}
+            label="Geser"
+          />
+          <ToolButton
             active={isVertexEditMode}
             onClick={onActivateVertexEdit}
             title="Edit Titik Belokan Pipa / Geser Lokasi Aksesoris (Pintasan: E)"
@@ -222,15 +249,17 @@ export default function MainDrawingToolbar({
           />
           <ToolButton
             active={false}
-            disabled={!selectedAsset}
-            onClick={() => selectedAsset && onOpenEditAttributeModal(selectedAsset)}
+            disabled={selectedCount === 0}
+            onClick={() => onOpenEditAttributeModal(selectedAsset)}
             title={
-              selectedAsset
-                ? `Edit Data Atribut ${selectedAsset.item.code}`
-                : 'Pilih pipa atau aksesoris terlebih dahulu untuk mengedit atributnya'
+              selectedCount > 1
+                ? `Edit Atribut Massal untuk ${selectedCount} Objek Terpilih`
+                : selectedAsset
+                  ? `Edit Data Atribut ${selectedAsset.item.code}`
+                  : 'Pilih satu atau beberapa objek terlebih dahulu untuk mengedit atributnya'
             }
             icon={Pencil}
-            label="Edit Data"
+            label={selectedCount > 1 ? `Edit (${selectedCount})` : 'Edit Data'}
           />
         </div>
 
@@ -258,12 +287,20 @@ export default function MainDrawingToolbar({
             danger
             onClick={onDeleteAction}
             title={
-              selectedAsset
-                ? `Hapus ${selectedAsset.item.code} Sekarang (Delete) — Bisa di-Undo`
-                : 'Aktifkan Mode Penghapus Cepat: klik objek di peta untuk menghapus (Delete)'
+              selectedCount > 1
+                ? `Hapus ${selectedCount} Objek Terpilih Sekaligus (Delete) — Bisa di-Undo`
+                : selectedAsset
+                  ? `Hapus ${selectedAsset.item.code} Sekarang (Delete) — Bisa di-Undo`
+                  : 'Aktifkan Mode Penghapus Cepat: klik objek di peta untuk menghapus (Delete)'
             }
             icon={Trash2}
-            label={selectedAsset ? `Hapus (${selectedAsset.item.code})` : 'Hapus'}
+            label={
+              selectedCount > 1
+                ? `Hapus (${selectedCount})`
+                : selectedAsset
+                  ? `Hapus (${selectedAsset.item.code})`
+                  : 'Hapus'
+            }
           />
           <ToolButton
             active={snapEnabled}
@@ -641,6 +678,51 @@ export default function MainDrawingToolbar({
           </div>
         )}
 
+        {/* KONTEKS H: MODE PILIH AREA / DESAIN & MODE GESER BERSAMA */}
+        {mode === 'box_select' && (
+          <div className="flex flex-wrap items-center gap-2 text-sky-900">
+            <SquareDashedMousePointer className="h-4 w-4 text-sky-600" />
+            <span className="font-bold">
+              Drag kotak di peta untuk memilih banyak objek • <kbd className="rounded bg-slate-200 px-1 py-0.5 text-[10px]">Shift/Ctrl+Klik</kbd> tambah pilihan • <kbd className="rounded bg-slate-200 px-1 py-0.5 text-[10px]">Alt+Drag</kbd> khusus objek utuh • <kbd className="rounded bg-slate-200 px-1 py-0.5 text-[10px]">Spasi+Drag</kbd> geser peta
+            </span>
+            {onSelectAll && (
+              <button
+                type="button"
+                onClick={onSelectAll}
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-800 hover:bg-sky-100"
+              >
+                <CheckSquare className="h-3 w-3" />
+                <span>Pilih Semua (Ctrl+A)</span>
+              </button>
+            )}
+            {selectedCount > 0 && onClearSelection && (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Reset Pilihan
+              </button>
+            )}
+          </div>
+        )}
+
+        {mode === 'move_selection' && (
+          <div className="flex flex-wrap items-center gap-2 font-bold text-sky-800">
+            <Move className="h-4 w-4 text-sky-600" />
+            <span>
+              Mode Geser Bersama ({selectedCount} Objek): Klik &amp; seret langsung di peta untuk memindahkan seluruh objek terpilih secara bersamaan!
+            </span>
+            <button
+              type="button"
+              onClick={() => setMode('view')}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+            >
+              Selesai Geser (Esc)
+            </button>
+          </div>
+        )}
+
         {/* STATUS LIVE KANAN */}
         <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-500">
           {isRouting && (
@@ -679,11 +761,13 @@ export default function MainDrawingToolbar({
               Klik pipa di peta untuk menyalin material &amp; diameternya
             </span>
           )}
-          {mode === 'view' && (
+          {(mode === 'view' || mode === 'box_select') && (
             <span>
-              {selectedAsset
-                ? `Terpilih: ${selectedAsset.item.code} (${selectedAsset.item.name})`
-                : 'Pintasan: [P] Pipa Jalan • [L] Pipa Lurus • [A] Aksesoris • [E] Edit Titik • [S] Potong • [Ctrl+Z] Undo'}
+              {selectedCount > 1
+                ? `✨ ${selectedCount} objek terpilih (G = Geser Bersama • Delete = Hapus)`
+                : selectedAsset
+                  ? `Terpilih: ${selectedAsset.item.code} (${selectedAsset.item.name})`
+                  : 'Tip: Shift+Drag blok banyak objek • [B] Pilih Area • [P] Pipa Jalan • [Ctrl+Z] Undo'}
             </span>
           )}
         </div>

@@ -421,6 +421,134 @@ async function handleLocalApi(url, options = {}) {
     }
   }
 
+  if (path === '/api/assets/bulk-delete' && method === 'POST') {
+    const pipeIds = new Set((body.pipeIds || []).map(Number));
+    const accIds = new Set((body.accessoryIds || []).map(Number));
+    state.pipes = state.pipes.filter((p) => !pipeIds.has(Number(p.id)));
+    state.accessories = state.accessories.filter((a) => !accIds.has(Number(a.id)));
+    saveDb(state);
+    return jsonResponse({
+      success: true,
+      pipes: state.pipes,
+      accessories: state.accessories,
+      nextPipeCode: genNextCode(state.pipes, 'PIP'),
+      nextAccessoryCode: genNextCode(state.accessories, 'AKS'),
+    });
+  }
+
+  if (path === '/api/assets/bulk-restore' && method === 'POST') {
+    const createdPipeIds = [];
+    const createdAccessoryIds = [];
+    for (const p of body.pipes || []) {
+      if (!Array.isArray(p.coordinates) || p.coordinates.length < 2) continue;
+      let code = String(p.code || '').trim();
+      if (!code || state.pipes.some((x) => x.code === code)) {
+        code = genNextCode(state.pipes, 'PIP');
+      }
+      const lenMap = polylineLengthMeters(p.coordinates);
+      const newId = ++state.nextId;
+      state.pipes.push({
+        ...p,
+        id: newId,
+        code,
+        length_map_m: lenMap,
+        length_installed_m: Number(p.length_installed_m) > 0 ? Number(p.length_installed_m) : lenMap,
+      });
+      createdPipeIds.push(newId);
+    }
+    for (const a of body.accessories || []) {
+      if (!Number.isFinite(Number(a.lat)) || !Number.isFinite(Number(a.lng))) continue;
+      let code = String(a.code || '').trim();
+      if (!code || state.accessories.some((x) => x.code === code)) {
+        code = genNextCode(state.accessories, 'AKS');
+      }
+      const newId = ++state.nextId;
+      state.accessories.push({
+        ...a,
+        id: newId,
+        code,
+        lat: Number(a.lat),
+        lng: Number(a.lng),
+      });
+      createdAccessoryIds.push(newId);
+    }
+    saveDb(state);
+    return jsonResponse({
+      createdPipeIds,
+      createdAccessoryIds,
+      pipes: state.pipes,
+      accessories: state.accessories,
+      nextPipeCode: genNextCode(state.pipes, 'PIP'),
+      nextAccessoryCode: genNextCode(state.accessories, 'AKS'),
+    });
+  }
+
+  if (path === '/api/assets/bulk-update' && method === 'POST') {
+    const deltaLat = Number(body.deltaLat) || 0;
+    const deltaLng = Number(body.deltaLng) || 0;
+    const hasDelta = Math.abs(deltaLat) > 1e-9 || Math.abs(deltaLng) > 1e-9;
+
+    if (Array.isArray(body.pipeSnapshots)) {
+      const snapMap = new Map(body.pipeSnapshots.map((s) => [Number(s.id), s]));
+      state.pipes = state.pipes.map((p) => {
+        const snap = snapMap.get(Number(p.id));
+        if (!snap) return p;
+        const coords = Array.isArray(snap.coordinates) ? snap.coordinates : p.coordinates;
+        const lenMap = polylineLengthMeters(coords);
+        return { ...p, ...snap, id: p.id, coordinates: coords, length_map_m: lenMap };
+      });
+    } else {
+      const pipeSet = new Set((body.pipeIds || []).map(Number));
+      const patch = body.pipePatch || {};
+      state.pipes = state.pipes.map((p) => {
+        if (!pipeSet.has(Number(p.id))) return p;
+        const coords = hasDelta
+          ? p.coordinates.map(([y, x]) => [
+              Number((y + deltaLat).toFixed(7)),
+              Number((x + deltaLng).toFixed(7)),
+            ])
+          : p.coordinates;
+        const lenMap = polylineLengthMeters(coords);
+        return {
+          ...p,
+          ...patch,
+          id: p.id,
+          coordinates: coords,
+          length_map_m: lenMap,
+          length_installed_m:
+            Math.abs(p.length_installed_m - p.length_map_m) < 0.5 ? lenMap : p.length_installed_m,
+        };
+      });
+    }
+
+    if (Array.isArray(body.accessorySnapshots)) {
+      const snapMap = new Map(body.accessorySnapshots.map((s) => [Number(s.id), s]));
+      state.accessories = state.accessories.map((a) => {
+        const snap = snapMap.get(Number(a.id));
+        return snap ? { ...a, ...snap, id: a.id } : a;
+      });
+    } else {
+      const accSet = new Set((body.accessoryIds || []).map(Number));
+      const patch = body.accessoryPatch || {};
+      state.accessories = state.accessories.map((a) => {
+        if (!accSet.has(Number(a.id))) return a;
+        return {
+          ...a,
+          ...patch,
+          id: a.id,
+          lat: hasDelta ? Number((a.lat + deltaLat).toFixed(7)) : a.lat,
+          lng: hasDelta ? Number((a.lng + deltaLng).toFixed(7)) : a.lng,
+        };
+      });
+    }
+
+    saveDb(state);
+    return jsonResponse({
+      pipes: state.pipes,
+      accessories: state.accessories,
+    });
+  }
+
   if (path === '/api/import/batch' && method === 'POST') {
     if (body.mode === 'replace') {
       state.pipes = [];

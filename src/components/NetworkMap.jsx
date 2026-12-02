@@ -41,6 +41,11 @@ import {
   findNearestPipeProjection,
   offsetPolylineMeters,
 } from '../utils/roadRouter';
+import {
+  escapeHtml,
+  findAssetsInMarqueeBox,
+  computeSelectionBounds,
+} from '../utils/selectionGeometry';
 
 function buildAccessoryIconHtml(acc, isSelected, isEraserHover = false) {
   const meta = getAccessoryMeta(acc.category, acc.sub_type);
@@ -120,6 +125,12 @@ const NetworkMap = forwardRef(function NetworkMap(
     allAccessories,
     selectedAsset,
     onSelectAsset,
+    selectedPipeIds = [],
+    selectedAccessoryIds = [],
+    onToggleSelectAsset,
+    onBoxSelectAssets,
+    onClearSelection,
+    onMoveSelectedAssets,
     mode,
     setMode,
     drawMethod,
@@ -167,15 +178,38 @@ const NetworkMap = forwardRef(function NetworkMap(
   const tileLayerRef = useRef(null);
   const pipesLayerRef = useRef(null);
   const accessoriesLayerRef = useRef(null);
+  const selectionLayerRef = useRef(null);
   const interactionLayerRef = useRef(null);
   const gpsLayerRef = useRef(null);
   const gpsWatchIdRef = useRef(null);
+  const suppressNextClickRef = useRef(false);
+  const spacePressedRef = useRef(false);
 
   const [basemapKey, setBasemapKey] = useState('osm');
   const [legendOpen, setLegendOpen] = useState(
     typeof window !== 'undefined' ? window.innerWidth >= 960 : false
   );
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
+
+  // Marquee Box Selection & Group Drag-Move states
+  const [marqueeRect, setMarqueeRect] = useState(null);
+  const [marqueePreview, setMarqueePreview] = useState({ pipeIds: [], accIds: [] });
+  const [groupDragDelta, setGroupDragDelta] = useState(null); // [deltaLat, deltaLng]
+
+  const selectedPipeSet = useMemo(() => new Set(selectedPipeIds), [selectedPipeIds]);
+  const selectedAccSet = useMemo(() => new Set(selectedAccessoryIds), [selectedAccessoryIds]);
+  const marqueePipeSet = useMemo(() => new Set(marqueePreview.pipeIds), [marqueePreview.pipeIds]);
+  const marqueeAccSet = useMemo(() => new Set(marqueePreview.accIds), [marqueePreview.accIds]);
+
+  const selectedPipeObjects = useMemo(
+    () => allPipes.filter((p) => selectedPipeSet.has(p.id)),
+    [allPipes, selectedPipeSet]
+  );
+  const selectedAccObjects = useMemo(
+    () => allAccessories.filter((a) => selectedAccSet.has(a.id)),
+    [allAccessories, selectedAccSet]
+  );
+  const totalSelectedCount = selectedPipeObjects.length + selectedAccObjects.length;
 
   // Drawing / Measuring / Editing states
   const [segments, setSegments] = useState([]);
@@ -247,8 +281,17 @@ const NetworkMap = forwardRef(function NetworkMap(
   const quickSaveAccRef = useRef(quickSaveAcc);
   const splitInsertOptionRef = useRef(splitInsertOption);
   const splittingPipeRef = useRef(splittingPipe);
+  const pipesRef = useRef(pipes);
+  const accessoriesRef = useRef(accessories);
   const allPipesRef = useRef(allPipes);
   const allAccessoriesRef = useRef(allAccessories);
+  const showPipesRef = useRef(showPipes);
+  const showAccessoriesRef = useRef(showAccessories);
+  const totalSelectedCountRef = useRef(totalSelectedCount);
+  const onToggleSelectAssetRef = useRef(onToggleSelectAsset);
+  const onBoxSelectAssetsRef = useRef(onBoxSelectAssets);
+  const onClearSelectionRef = useRef(onClearSelection);
+  const onMoveSelectedAssetsRef = useRef(onMoveSelectedAssets);
   const segmentsRef = useRef(segments);
   const editCoordsRef = useRef(editCoords);
   const moveLatLngRef = useRef(moveLatLng);
@@ -266,8 +309,17 @@ const NetworkMap = forwardRef(function NetworkMap(
   useEffect(() => { quickSaveAccRef.current = quickSaveAcc; }, [quickSaveAcc]);
   useEffect(() => { splitInsertOptionRef.current = splitInsertOption; }, [splitInsertOption]);
   useEffect(() => { splittingPipeRef.current = splittingPipe; }, [splittingPipe]);
+  useEffect(() => { pipesRef.current = pipes; }, [pipes]);
+  useEffect(() => { accessoriesRef.current = accessories; }, [accessories]);
   useEffect(() => { allPipesRef.current = allPipes; }, [allPipes]);
   useEffect(() => { allAccessoriesRef.current = allAccessories; }, [allAccessories]);
+  useEffect(() => { showPipesRef.current = showPipes; }, [showPipes]);
+  useEffect(() => { showAccessoriesRef.current = showAccessories; }, [showAccessories]);
+  useEffect(() => { totalSelectedCountRef.current = totalSelectedCount; }, [totalSelectedCount]);
+  useEffect(() => { onToggleSelectAssetRef.current = onToggleSelectAsset; }, [onToggleSelectAsset]);
+  useEffect(() => { onBoxSelectAssetsRef.current = onBoxSelectAssets; }, [onBoxSelectAssets]);
+  useEffect(() => { onClearSelectionRef.current = onClearSelection; }, [onClearSelection]);
+  useEffect(() => { onMoveSelectedAssetsRef.current = onMoveSelectedAssets; }, [onMoveSelectedAssets]);
   useEffect(() => { segmentsRef.current = segments; }, [segments]);
   useEffect(() => { editCoordsRef.current = editCoords; }, [editCoords]);
   useEffect(() => { moveLatLngRef.current = moveLatLng; }, [moveLatLng]);
@@ -508,6 +560,7 @@ const NetworkMap = forwardRef(function NetworkMap(
       zoom: defaultZoom || 15,
       zoomControl: false,
       doubleClickZoom: false,
+      boxZoom: false,
     });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
@@ -521,10 +574,12 @@ const NetworkMap = forwardRef(function NetworkMap(
 
     pipesLayerRef.current = L.layerGroup().addTo(map);
     accessoriesLayerRef.current = L.layerGroup().addTo(map);
+    selectionLayerRef.current = L.layerGroup().addTo(map);
     interactionLayerRef.current = L.layerGroup().addTo(map);
     gpsLayerRef.current = L.layerGroup().addTo(map);
 
     map.on('click', async (e) => {
+      if (suppressNextClickRef.current) return;
       const currentMode = modeRef.current;
       let { lat, lng } = e.latlng;
       let wasSnapped = false;
@@ -598,8 +653,15 @@ const NetworkMap = forwardRef(function NetworkMap(
         }
       } else if (currentMode === 'move_accessory') {
         setMoveLatLng([cleanLat, cleanLng]);
-      } else if (currentMode === 'view') {
-        onSelectAsset(null);
+      } else if (currentMode === 'view' || currentMode === 'box_select') {
+        const orig = e.originalEvent;
+        if (!(orig?.shiftKey || orig?.ctrlKey || orig?.metaKey)) {
+          if (onClearSelectionRef.current) {
+            onClearSelectionRef.current();
+          } else {
+            onSelectAsset(null);
+          }
+        }
       }
     });
 
@@ -677,20 +739,242 @@ const NetworkMap = forwardRef(function NetworkMap(
     return () => clearTimeout(t);
   }, [sidebarOpen, mode]);
 
-  // Cursor style by mode
+  // Sync map panning & cursor style by mode
   useEffect(() => {
+    const map = mapRef.current;
     const el = containerRef.current;
+    if (map) {
+      if (mode === 'box_select' || mode === 'move_selection') {
+        map.dragging.disable();
+      } else {
+        map.dragging.enable();
+      }
+    }
     if (!el) return;
     if (
-      ['draw_pipe', 'place_accessory', 'measure', 'move_accessory', 'split_pipe'].includes(mode)
+      ['draw_pipe', 'place_accessory', 'measure', 'move_accessory', 'split_pipe', 'box_select'].includes(
+        mode
+      )
     ) {
       el.style.cursor = 'crosshair';
+    } else if (mode === 'move_selection') {
+      el.style.cursor = 'move';
     } else if (['pick_edit_vertex', 'merge_pipe', 'pick_spec', 'eraser'].includes(mode)) {
       el.style.cursor = 'pointer';
     } else {
       el.style.cursor = '';
     }
   }, [mode]);
+
+  // Design-App Marquee Box Drag, Group Drag-Move, & Space/Middle-Click Pan Engine
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    function onKeyDownSpace(ev) {
+      const tag = document.activeElement?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (ev.code === 'Space') {
+        spacePressedRef.current = true;
+      }
+    }
+    function onKeyUpSpace(ev) {
+      if (ev.code === 'Space') {
+        spacePressedRef.current = false;
+      }
+    }
+
+    function onMouseDown(e) {
+      const map = mapRef.current;
+      if (!map) return;
+      if (e.target.closest('.leaflet-control, [data-map-ui="true"]')) return;
+
+      const curMode = modeRef.current;
+      const isMoveHandle = Boolean(e.target.closest('[data-selection-move-handle="true"]'));
+
+      // 1. Middle-mouse or Space+LeftDrag => Pan map smoothly in any mode
+      if (e.button === 1 || (e.button === 0 && spacePressedRef.current)) {
+        e.preventDefault();
+        e.stopPropagation();
+        let lastX = e.clientX;
+        let lastY = e.clientY;
+        const onPanMove = (ev) => {
+          const dx = ev.clientX - lastX;
+          const dy = ev.clientY - lastY;
+          lastX = ev.clientX;
+          lastY = ev.clientY;
+          map.panBy([-dx, -dy], { animate: false });
+        };
+        const onPanUp = () => {
+          window.removeEventListener('mousemove', onPanMove);
+          window.removeEventListener('mouseup', onPanUp);
+        };
+        window.addEventListener('mousemove', onPanMove);
+        window.addEventListener('mouseup', onPanUp);
+        return;
+      }
+
+      if (e.button !== 0) return;
+
+      // 2. Group Drag-Move (via floating selection handle OR 'move_selection' mode)
+      if (
+        (isMoveHandle || curMode === 'move_selection') &&
+        totalSelectedCountRef.current >= 1
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        map.dragging.disable();
+
+        const rect = container.getBoundingClientRect();
+        const startX = e.clientX - rect.left;
+        const startY = e.clientY - rect.top;
+        const startLatLng = map.containerPointToLatLng([startX, startY]);
+        let movedPx = 0;
+        let lastDelta = [0, 0];
+
+        const onGroupMove = (ev) => {
+          const cx = ev.clientX - rect.left;
+          const cy = ev.clientY - rect.top;
+          movedPx = Math.max(movedPx, Math.hypot(cx - startX, cy - startY));
+          if (movedPx < 3) return;
+          const curLatLng = map.containerPointToLatLng([cx, cy]);
+          lastDelta = [
+            Number((curLatLng.lat - startLatLng.lat).toFixed(7)),
+            Number((curLatLng.lng - startLatLng.lng).toFixed(7)),
+          ];
+          setGroupDragDelta(lastDelta);
+        };
+
+        const onGroupUp = () => {
+          window.removeEventListener('mousemove', onGroupMove);
+          window.removeEventListener('mouseup', onGroupUp);
+          setGroupDragDelta(null);
+
+          if (modeRef.current !== 'box_select' && modeRef.current !== 'move_selection') {
+            map.dragging.enable();
+          }
+
+          if (movedPx >= 4) {
+            suppressNextClickRef.current = true;
+            setTimeout(() => {
+              suppressNextClickRef.current = false;
+            }, 120);
+
+            const distM = haversineMeters(
+              startLatLng.lat,
+              startLatLng.lng,
+              startLatLng.lat + lastDelta[0],
+              startLatLng.lng + lastDelta[1]
+            );
+            if (distM >= 0.2) {
+              onMoveSelectedAssetsRef.current?.(lastDelta[0], lastDelta[1]);
+            }
+          }
+        };
+
+        window.addEventListener('mousemove', onGroupMove);
+        window.addEventListener('mouseup', onGroupUp);
+        return;
+      }
+
+      // 3. Marquee Box Selection (in 'box_select' mode OR Shift+Drag in 'view' mode)
+      const wantsMarquee = curMode === 'box_select' || (curMode === 'view' && e.shiftKey);
+      if (!wantsMarquee) return;
+
+      map.dragging.disable();
+      const rect = container.getBoundingClientRect();
+      const startX = e.clientX - rect.left;
+      const startY = e.clientY - rect.top;
+      const startLatLng = map.containerPointToLatLng([startX, startY]);
+      let isDragging = false;
+      let latestMatch = { pipes: [], accessories: [] };
+
+      const onMarqueeMove = (ev) => {
+        const curX = Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
+        const curY = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
+        if (!isDragging && Math.hypot(curX - startX, curY - startY) < 5) {
+          return;
+        }
+        isDragging = true;
+
+        const curLatLng = map.containerPointToLatLng([curX, curY]);
+        const encloseOnly = Boolean(ev.altKey);
+        const additive =
+          Boolean(ev.ctrlKey || ev.metaKey) ||
+          (curMode === 'box_select' && Boolean(ev.shiftKey)) ||
+          (curMode === 'view' && Boolean(ev.shiftKey) && totalSelectedCountRef.current > 0);
+
+        latestMatch = findAssetsInMarqueeBox(
+          pipesRef.current,
+          accessoriesRef.current,
+          [startLatLng.lat, startLatLng.lng],
+          [curLatLng.lat, curLatLng.lng],
+          {
+            encloseOnly,
+            includePipes: showPipesRef.current,
+            includeAccessories: showAccessoriesRef.current,
+          }
+        );
+
+        setMarqueeRect({
+          left: Math.min(startX, curX),
+          top: Math.min(startY, curY),
+          width: Math.abs(curX - startX),
+          height: Math.abs(curY - startY),
+          pipeCount: latestMatch.pipes.length,
+          accCount: latestMatch.accessories.length,
+          encloseOnly,
+          additive,
+        });
+        setMarqueePreview({
+          pipeIds: latestMatch.pipes.map((p) => p.id),
+          accIds: latestMatch.accessories.map((a) => a.id),
+        });
+      };
+
+      const onMarqueeUp = (ev) => {
+        window.removeEventListener('mousemove', onMarqueeMove);
+        window.removeEventListener('mouseup', onMarqueeUp);
+
+        setMarqueeRect(null);
+        setMarqueePreview({ pipeIds: [], accIds: [] });
+
+        if (modeRef.current !== 'box_select' && modeRef.current !== 'move_selection') {
+          map.dragging.enable();
+        }
+
+        if (isDragging) {
+          suppressNextClickRef.current = true;
+          setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 120);
+
+          const additive =
+            Boolean(ev.ctrlKey || ev.metaKey) ||
+            (curMode === 'box_select' && Boolean(ev.shiftKey)) ||
+            (curMode === 'view' && Boolean(ev.shiftKey) && totalSelectedCountRef.current > 0);
+
+          onBoxSelectAssetsRef.current?.({
+            pipes: latestMatch.pipes,
+            accessories: latestMatch.accessories,
+            additive,
+          });
+        }
+      };
+
+      window.addEventListener('mousemove', onMarqueeMove);
+      window.addEventListener('mouseup', onMarqueeUp);
+    }
+
+    container.addEventListener('mousedown', onMouseDown, { capture: true });
+    window.addEventListener('keydown', onKeyDownSpace);
+    window.addEventListener('keyup', onKeyUpSpace);
+    return () => {
+      container.removeEventListener('mousedown', onMouseDown, { capture: true });
+      window.removeEventListener('keydown', onKeyDownSpace);
+      window.removeEventListener('keyup', onKeyUpSpace);
+    };
+  }, []);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -704,7 +988,7 @@ const NetworkMap = forwardRef(function NetworkMap(
     }
   }, [flyToTarget]);
 
-  // Render Pipes Layer
+  // Render Base Pipes Layer (Decoupled from selection/hover for high-speed multi-select)
   useEffect(() => {
     const group = pipesLayerRef.current;
     if (!group) return;
@@ -717,25 +1001,15 @@ const NetworkMap = forwardRef(function NetworkMap(
       const coords = pipe.coordinates;
       if (!Array.isArray(coords) || coords.length < 2) continue;
 
-      const isSelected =
-        (selectedAsset?.type === 'pipe' && selectedAsset?.item?.id === pipe.id) ||
-        (mode === 'split_pipe' && splitHoverInfo?.pipe?.id === pipe.id) ||
-        (mode === 'merge_pipe' && mergeFirstPipe?.id === pipe.id);
-
+      const isMergeFirst = mode === 'merge_pipe' && mergeFirstPipe?.id === pipe.id;
       const color = getPipeColor(pipe, colorMode);
       const diaMeta = getDiameterMeta(pipe.diameter_mm);
       const weight = getPipeWeight(pipe.diameter_mm, pipeStyle);
       const isDashed = pipe.condition === 'Rencana' || pipe.condition === 'Non-Aktif';
 
-      if (isSelected) {
-        const highlightColor =
-          mode === 'split_pipe'
-            ? '#f59e0b'
-            : mode === 'merge_pipe'
-              ? '#6366f1'
-              : '#38bdf8';
+      if (isMergeFirst) {
         L.polyline(coords, {
-          color: highlightColor,
+          color: '#6366f1',
           weight: weight + Math.max(5, weight * 0.9),
           opacity: 0.65,
           lineCap: 'round',
@@ -758,7 +1032,7 @@ const NetworkMap = forwardRef(function NetworkMap(
 
       const line = L.polyline(coords, {
         color,
-        weight: isSelected ? weight + 1.2 : weight,
+        weight: isMergeFirst ? weight + 1.2 : weight,
         opacity: 0.95,
         dashArray: isDashed ? '8, 7' : undefined,
         lineCap: 'round',
@@ -766,12 +1040,16 @@ const NetworkMap = forwardRef(function NetworkMap(
       });
 
       if (showLabels) {
-        line.bindTooltip(`${pipe.code} • ${pipe.material} Ø${pipe.diameter_mm}`, {
+        line.bindTooltip(`${escapeHtml(pipe.code)} • ${escapeHtml(pipe.material)} Ø${pipe.diameter_mm}`, {
           permanent: true,
           direction: 'center',
           className: 'pipe-label-tooltip',
         });
-      } else if (['view', 'pick_edit_vertex', 'merge_pipe', 'pick_spec', 'eraser'].includes(mode)) {
+      } else if (
+        ['view', 'box_select', 'pick_edit_vertex', 'merge_pipe', 'pick_spec', 'eraser'].includes(
+          mode
+        )
+      ) {
         const prefix =
           mode === 'eraser'
             ? '🗑️ Klik untuk Hapus: '
@@ -781,18 +1059,27 @@ const NetworkMap = forwardRef(function NetworkMap(
                 ? '🔗 Klik untuk Gabung: '
                 : mode === 'pick_spec'
                   ? '💧 Klik Salin Spek: '
-                  : '';
+                  : mode === 'box_select'
+                    ? '🎯 Klik / Shift+Klik Pilih: '
+                    : '';
         line.bindTooltip(
-          `${prefix}<b>${pipe.code}</b> — ${pipe.name}<br/>${pipe.material} Ø${pipe.diameter_mm} mm (${formatMeters(pipe.length_installed_m)})`,
+          `${prefix}<b>${escapeHtml(pipe.code)}</b> — ${escapeHtml(pipe.name)}<br/>${escapeHtml(pipe.material)} Ø${pipe.diameter_mm} mm (${formatMeters(pipe.length_installed_m)})`,
           { sticky: true }
         );
       }
 
       line.on('click', (e) => {
+        if (suppressNextClickRef.current) return;
         const curMode = modeRef.current;
-        if (curMode === 'view') {
+        if (curMode === 'view' || curMode === 'box_select') {
           L.DomEvent.stopPropagation(e);
-          onSelectAsset({ type: 'pipe', item: pipe });
+          const orig = e.originalEvent;
+          const additive = Boolean(orig?.shiftKey || orig?.ctrlKey || orig?.metaKey);
+          if (onToggleSelectAssetRef.current) {
+            onToggleSelectAssetRef.current({ type: 'pipe', item: pipe }, additive);
+          } else {
+            onSelectAsset({ type: 'pipe', item: pipe });
+          }
         } else if (curMode === 'pick_edit_vertex') {
           L.DomEvent.stopPropagation(e);
           onPickAssetForVertexEdit({ type: 'pipe', item: pipe });
@@ -809,7 +1096,7 @@ const NetworkMap = forwardRef(function NetworkMap(
       });
 
       line.on('dblclick', (e) => {
-        if (modeRef.current === 'view') {
+        if (modeRef.current === 'view' || modeRef.current === 'box_select') {
           L.DomEvent.stopPropagation(e);
           onPickAssetForVertexEdit({ type: 'pipe', item: pipe });
         }
@@ -823,15 +1110,13 @@ const NetworkMap = forwardRef(function NetworkMap(
     showLabels,
     colorMode,
     basemapKey,
-    selectedAsset,
     mode,
     editingPipe,
-    splitHoverInfo,
     mergeFirstPipe,
     pipeStyle,
   ]);
 
-  // Render Accessories Layer
+  // Render Base Accessories Layer
   useEffect(() => {
     const group = accessoriesLayerRef.current;
     if (!group) return;
@@ -841,33 +1126,41 @@ const NetworkMap = forwardRef(function NetworkMap(
 
     for (const acc of accessories) {
       if (mode === 'move_accessory' && movingAccessory?.id === acc.id) continue;
-      const isSelected = selectedAsset?.type === 'accessory' && selectedAsset?.item?.id === acc.id;
       const icon = L.divIcon({
         className: 'custom-div-icon',
-        html: buildAccessoryIconHtml(acc, isSelected, mode === 'eraser'),
+        html: buildAccessoryIconHtml(acc, false, mode === 'eraser'),
         iconSize: [30, 30],
         iconAnchor: [15, 15],
       });
 
       const marker = L.marker([acc.lat, acc.lng], { icon });
-      if (['view', 'pick_edit_vertex', 'eraser'].includes(mode)) {
+      if (['view', 'box_select', 'pick_edit_vertex', 'eraser'].includes(mode)) {
         const prefix =
           mode === 'eraser'
             ? '🗑️ Klik Hapus: '
             : mode === 'pick_edit_vertex'
               ? '✏️ Klik Geser: '
-              : '';
+              : mode === 'box_select'
+                ? '🎯 Klik / Shift+Klik Pilih: '
+                : '';
         marker.bindTooltip(
-          `${prefix}<b>${acc.code}</b> — ${acc.sub_type}<br/>${acc.name} ${acc.size_spec ? `(${acc.size_spec})` : ''}`,
+          `${prefix}<b>${escapeHtml(acc.code)}</b> — ${escapeHtml(acc.sub_type)}<br/>${escapeHtml(acc.name)} ${acc.size_spec ? `(${escapeHtml(acc.size_spec)})` : ''}`,
           { direction: 'top', offset: [0, -12] }
         );
       }
 
       marker.on('click', (e) => {
+        if (suppressNextClickRef.current) return;
         const curMode = modeRef.current;
-        if (curMode === 'view') {
+        if (curMode === 'view' || curMode === 'box_select') {
           L.DomEvent.stopPropagation(e);
-          onSelectAsset({ type: 'accessory', item: acc });
+          const orig = e.originalEvent;
+          const additive = Boolean(orig?.shiftKey || orig?.ctrlKey || orig?.metaKey);
+          if (onToggleSelectAssetRef.current) {
+            onToggleSelectAssetRef.current({ type: 'accessory', item: acc }, additive);
+          } else {
+            onSelectAsset({ type: 'accessory', item: acc });
+          }
         } else if (curMode === 'pick_edit_vertex') {
           L.DomEvent.stopPropagation(e);
           onPickAssetForVertexEdit({ type: 'accessory', item: acc });
@@ -879,7 +1172,194 @@ const NetworkMap = forwardRef(function NetworkMap(
 
       marker.addTo(group);
     }
-  }, [accessories, showAccessories, selectedAsset, mode, movingAccessory]);
+  }, [accessories, showAccessories, mode, movingAccessory]);
+
+  // Render Dedicated Multi-Selection Halos, Bounding Box, & Live Group Drag Preview
+  useEffect(() => {
+    const group = selectionLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    const dLat = groupDragDelta ? groupDragDelta[0] : 0;
+    const dLng = groupDragDelta ? groupDragDelta[1] : 0;
+    const isMovingGroup = Boolean(groupDragDelta);
+
+    // 1. Highlight split hover pipe when in split_pipe mode
+    if (mode === 'split_pipe' && splitHoverInfo?.pipe?.coordinates?.length >= 2) {
+      const w = getPipeWeight(splitHoverInfo.pipe.diameter_mm, pipeStyle);
+      L.polyline(splitHoverInfo.pipe.coordinates, {
+        color: '#f59e0b',
+        weight: w + Math.max(5, w * 0.9),
+        opacity: 0.7,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false,
+      }).addTo(group);
+    }
+
+    // 2. Highlight pipes in active selection or live marquee sweep
+    if (showPipes) {
+      for (const pipe of pipes) {
+        const inSelection = selectedPipeSet.has(pipe.id);
+        const inMarquee = marqueePipeSet.has(pipe.id);
+        if (!inSelection && !inMarquee) continue;
+        if (mode === 'edit_pipe_geom' && editingPipe?.id === pipe.id) continue;
+
+        const w = getPipeWeight(pipe.diameter_mm, pipeStyle);
+        L.polyline(pipe.coordinates, {
+          color: inMarquee && !inSelection ? '#22c55e' : '#0ea5e9',
+          weight: w + Math.max(6, w * 0.95),
+          opacity: isMovingGroup ? 0.28 : 0.68,
+          lineCap: 'round',
+          lineJoin: 'round',
+          interactive: false,
+        }).addTo(group);
+
+        if (isMovingGroup && inSelection) {
+          const shifted = pipe.coordinates.map(([y, x]) => [y + dLat, x + dLng]);
+          L.polyline(shifted, {
+            color: '#0284c7',
+            weight: w + 1.5,
+            dashArray: '7, 5',
+            opacity: 0.95,
+            lineCap: 'round',
+            lineJoin: 'round',
+            interactive: false,
+          }).addTo(group);
+        }
+      }
+    }
+
+    // 3. Highlight accessories in active selection or live marquee sweep
+    if (showAccessories) {
+      for (const acc of accessories) {
+        const inSelection = selectedAccSet.has(acc.id);
+        const inMarquee = marqueeAccSet.has(acc.id);
+        if (!inSelection && !inMarquee) continue;
+        if (mode === 'move_accessory' && movingAccessory?.id === acc.id) continue;
+
+        L.circleMarker([acc.lat, acc.lng], {
+          radius: 19,
+          color: inMarquee && !inSelection ? '#22c55e' : '#0ea5e9',
+          weight: 3,
+          fillColor: '#38bdf8',
+          fillOpacity: isMovingGroup ? 0.08 : 0.22,
+          interactive: false,
+        }).addTo(group);
+
+        if (isMovingGroup && inSelection) {
+          const ghostIcon = L.divIcon({
+            className: 'custom-div-icon',
+            html: buildAccessoryIconHtml(acc, true, false),
+            iconSize: [30, 30],
+            iconAnchor: [15, 15],
+          });
+          L.marker([acc.lat + dLat, acc.lng + dLng], {
+            icon: ghostIcon,
+            opacity: 0.9,
+            interactive: false,
+          }).addTo(group);
+        }
+      }
+    }
+
+    // 4. Design-App Dashed Selection Bounding Frame + Direct Drag Handle
+    if (
+      ['view', 'box_select', 'move_selection'].includes(mode) &&
+      (totalSelectedCount >= 2 || (mode === 'move_selection' && totalSelectedCount >= 1))
+    ) {
+      const selBounds = computeSelectionBounds(
+        selectedPipeObjects,
+        selectedAccObjects,
+        dLat,
+        dLng
+      );
+      if (selBounds) {
+        L.rectangle(
+          [
+            [selBounds.minLat, selBounds.minLng],
+            [selBounds.maxLat, selBounds.maxLng],
+          ],
+          {
+            color: isMovingGroup ? '#0284c7' : '#0ea5e9',
+            weight: 1.75,
+            dashArray: '6, 5',
+            fillColor: '#38bdf8',
+            fillOpacity: isMovingGroup ? 0.09 : 0.04,
+            interactive: false,
+          }
+        ).addTo(group);
+
+        // Corner handles like Figma / Illustrator
+        const corners = [
+          [selBounds.minLat, selBounds.minLng],
+          [selBounds.minLat, selBounds.maxLng],
+          [selBounds.maxLat, selBounds.minLng],
+          [selBounds.maxLat, selBounds.maxLng],
+        ];
+        for (const c of corners) {
+          L.circleMarker(c, {
+            radius: 4,
+            color: '#0284c7',
+            weight: 2,
+            fillColor: '#ffffff',
+            fillOpacity: 1,
+            interactive: false,
+          }).addTo(group);
+        }
+
+        // Top-center Direct Drag Handle ("✥ Seret Geser")
+        const handleLabel = isMovingGroup
+          ? `✥ Geser: ${formatMeters(selBounds.moveDistanceMeters)}`
+          : `✥ Seret Geser (${totalSelectedCount})`;
+        const handleIcon = L.divIcon({
+          className: 'custom-div-icon',
+          html: `<div data-selection-move-handle="true" title="Seret langsung untuk menggeser seluruh objek terpilih secara bersamaan" style="
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            white-space: nowrap;
+            transform: translate(-50%, -100%);
+            margin-top: -6px;
+            padding: 3px 9px;
+            border-radius: 9999px;
+            background: ${isMovingGroup ? '#0369a1' : '#0f172a'};
+            color: #ffffff;
+            border: 1.5px solid #38bdf8;
+            box-shadow: 0 4px 12px rgba(15,23,42,0.35);
+            font-size: 10.5px;
+            font-weight: 800;
+            cursor: move;
+            pointer-events: auto;
+          ">${handleLabel}</div>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+        L.marker([selBounds.maxLat, selBounds.centerLng], {
+          icon: handleIcon,
+          zIndexOffset: 1200,
+        }).addTo(group);
+      }
+    }
+  }, [
+    pipes,
+    accessories,
+    showPipes,
+    showAccessories,
+    selectedPipeSet,
+    selectedAccSet,
+    selectedPipeObjects,
+    selectedAccObjects,
+    totalSelectedCount,
+    marqueePipeSet,
+    marqueeAccSet,
+    groupDragDelta,
+    splitHoverInfo,
+    mode,
+    editingPipe,
+    movingAccessory,
+    pipeStyle,
+  ]);
 
   // Render Interactive Layer
   useEffect(() => {
@@ -1269,8 +1749,39 @@ const NetworkMap = forwardRef(function NetworkMap(
     <div className="relative h-full w-full select-none overflow-hidden bg-slate-200">
       <div ref={containerRef} className="h-full w-full" />
 
+      {/* Design-App Marquee Selection Rectangle Overlay */}
+      {marqueeRect && (
+        <div
+          className="pointer-events-none absolute z-[470]"
+          style={{
+            left: `${marqueeRect.left}px`,
+            top: `${marqueeRect.top}px`,
+            width: `${marqueeRect.width}px`,
+            height: `${marqueeRect.height}px`,
+            border: marqueeRect.encloseOnly ? '1.75px dashed #10b981' : '1.75px solid #0284c7',
+            backgroundColor: marqueeRect.encloseOnly
+              ? 'rgba(16, 185, 129, 0.13)'
+              : 'rgba(14, 165, 233, 0.16)',
+            borderRadius: '4px',
+            boxShadow: '0 0 0 1px rgba(255,255,255,0.5) inset',
+          }}
+        >
+          <div className="absolute -top-7 left-0 flex items-center gap-1.5 whitespace-nowrap rounded-full bg-slate-900/95 px-2.5 py-0.5 text-[10.5px] font-bold text-white shadow-lg">
+            <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+            <span>
+              {marqueeRect.additive ? '+ Tambah: ' : ''}
+              {marqueeRect.pipeCount + marqueeRect.accCount} objek ({marqueeRect.pipeCount} Pipa,{' '}
+              {marqueeRect.accCount} Aks)
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Compact Top-Left Map Navigation & Layer Controls */}
-      <div className="pointer-events-none absolute top-3 left-3 z-[480] flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5">
+      <div
+        data-map-ui="true"
+        className="pointer-events-none absolute top-3 left-3 z-[480] flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5"
+      >
         <div className="pointer-events-auto relative w-56 sm:w-64">
           <form
             onSubmit={handleSearchLocation}
@@ -1554,7 +2065,10 @@ const NetworkMap = forwardRef(function NetworkMap(
       </div>
 
       {/* Bottom-Left Collapsible Legend */}
-      <div className="pointer-events-auto absolute bottom-8 left-3 z-[450] max-w-[235px] rounded-xl border border-slate-200/90 bg-white/95 shadow-lg backdrop-blur">
+      <div
+        data-map-ui="true"
+        className="pointer-events-auto absolute bottom-8 left-3 z-[450] max-w-[235px] rounded-xl border border-slate-200/90 bg-white/95 shadow-lg backdrop-blur"
+      >
         <button
           type="button"
           onClick={() => setLegendOpen((v) => !v)}

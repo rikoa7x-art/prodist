@@ -23,7 +23,10 @@ export default function AssetDetailCard({
   const accMeta = !isPipe ? getAccessoryMeta(item.category, item.sub_type) : null;
 
   return (
-    <div className="pointer-events-auto absolute right-14 bottom-7 left-3 z-[490] flex max-h-[calc(100%-7.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:left-auto sm:w-88">
+    <div
+      data-map-ui="true"
+      className="pointer-events-auto absolute right-14 bottom-7 left-3 z-[490] flex max-h-[calc(100%-7.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:left-auto sm:w-88"
+    >
       <div
         className={`flex shrink-0 items-start justify-between px-4 py-2.5 text-white ${
           isPipe ? 'bg-gradient-to-r from-sky-700 to-blue-700' : 'bg-gradient-to-r from-teal-700 to-emerald-700'

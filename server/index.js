@@ -590,6 +590,339 @@ app.delete('/api/accessories/:id', (req, res) => {
   }
 });
 
+// Bulk Delete Pipes & Accessories (Transactional)
+app.post('/api/assets/bulk-delete', (req, res) => {
+  const pipeIds = Array.isArray(req.body?.pipeIds)
+    ? req.body.pipeIds.map(Number).filter(Number.isFinite)
+    : [];
+  const accessoryIds = Array.isArray(req.body?.accessoryIds)
+    ? req.body.accessoryIds.map(Number).filter(Number.isFinite)
+    : [];
+
+  if (pipeIds.length === 0 && accessoryIds.length === 0) {
+    return res.status(400).json({ error: 'Tidak ada objek yang dipilih untuk dihapus.' });
+  }
+
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const delPipe = db.prepare('DELETE FROM pipes WHERE id = ?');
+    const delAcc = db.prepare('DELETE FROM accessories WHERE id = ?');
+
+    for (const id of pipeIds) delPipe.run(id);
+    for (const id of accessoryIds) delAcc.run(id);
+
+    db.exec('COMMIT');
+    res.json({
+      success: true,
+      pipes: getAllPipes(),
+      accessories: getAllAccessories(),
+      nextPipeCode: generateNextCode('pipes', 'PIP'),
+      nextAccessoryCode: generateNextCode('accessories', 'AKS'),
+    });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Bulk Restore Pipes & Accessories (For 1-Click Undo of Bulk Delete)
+app.post('/api/assets/bulk-restore', (req, res) => {
+  const inPipes = Array.isArray(req.body?.pipes) ? req.body.pipes : [];
+  const inAccessories = Array.isArray(req.body?.accessories) ? req.body.accessories : [];
+
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const checkPipeCode = db.prepare('SELECT id FROM pipes WHERE code = ?');
+    const checkAccCode = db.prepare('SELECT id FROM accessories WHERE code = ?');
+
+    const insertPipe = db.prepare(`
+      INSERT INTO pipes (
+        code, name, network_type, material, diameter_mm, pressure_class,
+        length_map_m, length_installed_m, depth_cm, installation_pos,
+        install_year, dma_zone, condition, coordinates_json, photo_url, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const insertAcc = db.prepare(`
+      INSERT INTO accessories (
+        code, name, category, sub_type, size_spec, diameter_mm,
+        brand_material, mounting_type, valve_status, install_year,
+        dma_zone, condition, lat, lng, elevation_m, photo_url, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const createdPipeIds = [];
+    const createdAccessoryIds = [];
+
+    for (const p of inPipes) {
+      const coords = Array.isArray(p.coordinates) ? p.coordinates : [];
+      if (coords.length < 2) continue;
+      let code = String(p.code || '').trim();
+      if (!code || checkPipeCode.get(code)) {
+        code = generateNextCode('pipes', 'PIP');
+      }
+      const lenMap = computePolylineLengthMeters(coords);
+      const lenInst =
+        p.length_installed_m !== undefined && Number(p.length_installed_m) > 0
+          ? Number(p.length_installed_m)
+          : lenMap;
+      const info = insertPipe.run(
+        code,
+        String(p.name || `Ruas Pipa ${code}`).trim(),
+        String(p.network_type || 'Distribusi Pembagi (Sekunder)'),
+        String(p.material || 'HDPE'),
+        Number(p.diameter_mm) || 100,
+        String(p.pressure_class || 'PN 10'),
+        lenMap,
+        lenInst,
+        p.depth_cm !== undefined && p.depth_cm !== '' && p.depth_cm !== null ? Number(p.depth_cm) : 80,
+        String(p.installation_pos || 'Tanam Tanah'),
+        p.install_year ? Number(p.install_year) : null,
+        String(p.dma_zone || 'DMA-01 Pusat Kota').trim(),
+        String(p.condition || 'Baik'),
+        JSON.stringify(coords),
+        String(p.photo_url || ''),
+        String(p.notes || '')
+      );
+      createdPipeIds.push(Number(info.lastInsertRowid));
+    }
+
+    for (const a of inAccessories) {
+      const lat = Number(a.lat);
+      const lng = Number(a.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      let code = String(a.code || '').trim();
+      if (!code || checkAccCode.get(code)) {
+        code = generateNextCode('accessories', 'AKS');
+      }
+      const subType = String(a.sub_type || 'Gate Valve');
+      const info = insertAcc.run(
+        code,
+        String(a.name || `${subType} ${code}`).trim(),
+        String(a.category || 'Valve'),
+        subType,
+        String(a.size_spec || ''),
+        a.diameter_mm !== undefined && a.diameter_mm !== '' && a.diameter_mm !== null ? Number(a.diameter_mm) : 100,
+        String(a.brand_material || ''),
+        String(a.mounting_type || 'Box Chamber'),
+        String(a.valve_status || ''),
+        a.install_year ? Number(a.install_year) : null,
+        String(a.dma_zone || 'DMA-01 Pusat Kota').trim(),
+        String(a.condition || 'Baik'),
+        lat,
+        lng,
+        a.elevation_m !== undefined && a.elevation_m !== '' && a.elevation_m !== null ? Number(a.elevation_m) : null,
+        String(a.photo_url || ''),
+        String(a.notes || '')
+      );
+      createdAccessoryIds.push(Number(info.lastInsertRowid));
+    }
+
+    db.exec('COMMIT');
+    res.json({
+      createdPipeIds,
+      createdAccessoryIds,
+      pipes: getAllPipes(),
+      accessories: getAllAccessories(),
+      nextPipeCode: generateNextCode('pipes', 'PIP'),
+      nextAccessoryCode: generateNextCode('accessories', 'AKS'),
+    });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Bulk Update Attributes or Move Geometry (Transactional)
+app.post('/api/assets/bulk-update', (req, res) => {
+  const body = req.body || {};
+  const pipeIds = Array.isArray(body.pipeIds) ? body.pipeIds.map(Number).filter(Number.isFinite) : [];
+  const accessoryIds = Array.isArray(body.accessoryIds)
+    ? body.accessoryIds.map(Number).filter(Number.isFinite)
+    : [];
+  const pipePatch = body.pipePatch && typeof body.pipePatch === 'object' ? body.pipePatch : {};
+  const accPatch =
+    body.accessoryPatch && typeof body.accessoryPatch === 'object' ? body.accessoryPatch : {};
+  const deltaLat = Number(body.deltaLat) || 0;
+  const deltaLng = Number(body.deltaLng) || 0;
+  const hasDelta = Math.abs(deltaLat) > 1e-9 || Math.abs(deltaLng) > 1e-9;
+
+  const pipeSnapshots = Array.isArray(body.pipeSnapshots) ? body.pipeSnapshots : null;
+  const accessorySnapshots = Array.isArray(body.accessorySnapshots) ? body.accessorySnapshots : null;
+
+  try {
+    db.exec('BEGIN IMMEDIATE');
+
+    const getPipe = db.prepare('SELECT * FROM pipes WHERE id = ?');
+    const updatePipe = db.prepare(`
+      UPDATE pipes SET
+        name = ?, network_type = ?, material = ?, diameter_mm = ?, pressure_class = ?,
+        length_map_m = ?, length_installed_m = ?, depth_cm = ?, installation_pos = ?,
+        install_year = ?, dma_zone = ?, condition = ?, coordinates_json = ?, notes = ?,
+        updated_at = datetime('now', 'localtime')
+      WHERE id = ?
+    `);
+
+    const getAcc = db.prepare('SELECT * FROM accessories WHERE id = ?');
+    const updateAcc = db.prepare(`
+      UPDATE accessories SET
+        name = ?, category = ?, sub_type = ?, size_spec = ?, diameter_mm = ?,
+        brand_material = ?, mounting_type = ?, valve_status = ?, install_year = ?,
+        dma_zone = ?, condition = ?, lat = ?, lng = ?, elevation_m = ?, notes = ?,
+        updated_at = datetime('now', 'localtime')
+      WHERE id = ?
+    `);
+
+    if (pipeSnapshots) {
+      for (const snap of pipeSnapshots) {
+        const existing = getPipe.get(Number(snap.id));
+        if (!existing) continue;
+        const coords = Array.isArray(snap.coordinates)
+          ? snap.coordinates
+          : JSON.parse(existing.coordinates_json || '[]');
+        const lenMap = computePolylineLengthMeters(coords);
+        updatePipe.run(
+          snap.name ?? existing.name,
+          snap.network_type ?? existing.network_type,
+          snap.material ?? existing.material,
+          snap.diameter_mm !== undefined ? Number(snap.diameter_mm) : existing.diameter_mm,
+          snap.pressure_class ?? existing.pressure_class,
+          lenMap,
+          snap.length_installed_m !== undefined ? Number(snap.length_installed_m) : lenMap,
+          snap.depth_cm !== undefined && snap.depth_cm !== '' ? Number(snap.depth_cm) : existing.depth_cm,
+          snap.installation_pos ?? existing.installation_pos,
+          snap.install_year !== undefined ? (snap.install_year ? Number(snap.install_year) : null) : existing.install_year,
+          snap.dma_zone ?? existing.dma_zone,
+          snap.condition ?? existing.condition,
+          JSON.stringify(coords),
+          snap.notes ?? existing.notes,
+          existing.id
+        );
+      }
+    } else {
+      for (const id of pipeIds) {
+        const existing = getPipe.get(id);
+        if (!existing) continue;
+        let coords = JSON.parse(existing.coordinates_json || '[]');
+        if (hasDelta) {
+          coords = coords.map(([y, x]) => [
+            Number((y + deltaLat).toFixed(7)),
+            Number((x + deltaLng).toFixed(7)),
+          ]);
+        }
+        const lenMap = computePolylineLengthMeters(coords);
+        const lenInst =
+          Math.abs(existing.length_installed_m - existing.length_map_m) < 0.5
+            ? lenMap
+            : existing.length_installed_m;
+
+        updatePipe.run(
+          pipePatch.name !== undefined ? String(pipePatch.name).trim() : existing.name,
+          pipePatch.network_type ?? existing.network_type,
+          pipePatch.material ?? existing.material,
+          pipePatch.diameter_mm !== undefined ? Number(pipePatch.diameter_mm) : existing.diameter_mm,
+          pipePatch.pressure_class ?? existing.pressure_class,
+          lenMap,
+          lenInst,
+          pipePatch.depth_cm !== undefined && pipePatch.depth_cm !== ''
+            ? Number(pipePatch.depth_cm)
+            : existing.depth_cm,
+          pipePatch.installation_pos ?? existing.installation_pos,
+          pipePatch.install_year !== undefined
+            ? pipePatch.install_year
+              ? Number(pipePatch.install_year)
+              : null
+            : existing.install_year,
+          pipePatch.dma_zone !== undefined ? String(pipePatch.dma_zone).trim() : existing.dma_zone,
+          pipePatch.condition ?? existing.condition,
+          JSON.stringify(coords),
+          pipePatch.notes !== undefined ? String(pipePatch.notes) : existing.notes,
+          id
+        );
+      }
+    }
+
+    if (accessorySnapshots) {
+      for (const snap of accessorySnapshots) {
+        const existing = getAcc.get(Number(snap.id));
+        if (!existing) continue;
+        updateAcc.run(
+          snap.name ?? existing.name,
+          snap.category ?? existing.category,
+          snap.sub_type ?? existing.sub_type,
+          snap.size_spec ?? existing.size_spec,
+          snap.diameter_mm !== undefined ? Number(snap.diameter_mm) : existing.diameter_mm,
+          snap.brand_material ?? existing.brand_material,
+          snap.mounting_type ?? existing.mounting_type,
+          snap.valve_status ?? existing.valve_status,
+          snap.install_year !== undefined ? (snap.install_year ? Number(snap.install_year) : null) : existing.install_year,
+          snap.dma_zone ?? existing.dma_zone,
+          snap.condition ?? existing.condition,
+          snap.lat !== undefined ? Number(snap.lat) : existing.lat,
+          snap.lng !== undefined ? Number(snap.lng) : existing.lng,
+          snap.elevation_m !== undefined ? snap.elevation_m : existing.elevation_m,
+          snap.notes ?? existing.notes,
+          existing.id
+        );
+      }
+    } else {
+      for (const id of accessoryIds) {
+        const existing = getAcc.get(id);
+        if (!existing) continue;
+        const lat = hasDelta ? Number((existing.lat + deltaLat).toFixed(7)) : existing.lat;
+        const lng = hasDelta ? Number((existing.lng + deltaLng).toFixed(7)) : existing.lng;
+        updateAcc.run(
+          accPatch.name !== undefined ? String(accPatch.name).trim() : existing.name,
+          accPatch.category ?? existing.category,
+          accPatch.sub_type ?? existing.sub_type,
+          accPatch.size_spec !== undefined ? String(accPatch.size_spec) : existing.size_spec,
+          accPatch.diameter_mm !== undefined && accPatch.diameter_mm !== ''
+            ? Number(accPatch.diameter_mm)
+            : existing.diameter_mm,
+          accPatch.brand_material !== undefined
+            ? String(accPatch.brand_material)
+            : existing.brand_material,
+          accPatch.mounting_type ?? existing.mounting_type,
+          accPatch.valve_status !== undefined ? String(accPatch.valve_status) : existing.valve_status,
+          accPatch.install_year !== undefined
+            ? accPatch.install_year
+              ? Number(accPatch.install_year)
+              : null
+            : existing.install_year,
+          accPatch.dma_zone !== undefined ? String(accPatch.dma_zone).trim() : existing.dma_zone,
+          accPatch.condition ?? existing.condition,
+          lat,
+          lng,
+          accPatch.elevation_m !== undefined ? accPatch.elevation_m : existing.elevation_m,
+          accPatch.notes !== undefined ? String(accPatch.notes) : existing.notes,
+          id
+        );
+      }
+    }
+
+    db.exec('COMMIT');
+    res.json({
+      pipes: getAllPipes(),
+      accessories: getAllAccessories(),
+    });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Import GeoJSON (QGIS / ArcGIS compatible)
 app.post('/api/import/geojson', (req, res) => {
   try {

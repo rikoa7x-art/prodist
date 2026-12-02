@@ -17,7 +17,9 @@ import NetworkMap from './components/NetworkMap';
 import MainDrawingToolbar, { QUICK_ACCESSORY_PRESETS } from './components/MainDrawingToolbar';
 import PipeFormModal from './components/PipeFormModal';
 import AccessoryFormModal from './components/AccessoryFormModal';
+import BulkEditModal from './components/BulkEditModal';
 import AssetDetailCard from './components/AssetDetailCard';
+import MultiSelectCard from './components/MultiSelectCard';
 import AssetTableView from './components/AssetTableView';
 import SummaryAndExportView from './components/SummaryAndExportView';
 import SettingsModal from './components/SettingsModal';
@@ -28,6 +30,7 @@ import {
   getPipeColor,
   getAccessoryMeta,
   formatMeters,
+  haversineMeters,
 } from './constants/pdamConfig';
 import { apiFetch } from './utils/apiFetch';
 
@@ -124,8 +127,64 @@ export default function App() {
       // ignore storage errors
     }
   }, [pipeStyle]);
-  const [selectedAsset, setSelectedAsset] = useState(null);
+  // Multi-Selection State (Design-App Style: supports 0, 1, or N pipes & accessories)
+  const [selectedPipeIds, setSelectedPipeIds] = useState([]);
+  const [selectedAccessoryIds, setSelectedAccessoryIds] = useState([]);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [flyToTarget, setFlyToTarget] = useState(null);
+
+  const selectedPipeIdSet = useMemo(() => new Set(selectedPipeIds), [selectedPipeIds]);
+  const selectedAccIdSet = useMemo(() => new Set(selectedAccessoryIds), [selectedAccessoryIds]);
+
+  const selectedPipes = useMemo(
+    () => pipes.filter((p) => selectedPipeIdSet.has(p.id)),
+    [pipes, selectedPipeIdSet]
+  );
+  const selectedAccessories = useMemo(
+    () => accessories.filter((a) => selectedAccIdSet.has(a.id)),
+    [accessories, selectedAccIdSet]
+  );
+  const totalSelectedCount = selectedPipes.length + selectedAccessories.length;
+
+  // Backward-compatible single selectedAsset when exactly 1 item is selected
+  const selectedAsset = useMemo(() => {
+    if (totalSelectedCount !== 1) return null;
+    if (selectedPipes.length === 1) return { type: 'pipe', item: selectedPipes[0] };
+    if (selectedAccessories.length === 1) {
+      return { type: 'accessory', item: selectedAccessories[0] };
+    }
+    return null;
+  }, [totalSelectedCount, selectedPipes, selectedAccessories]);
+
+  function setSelectedAsset(assetObj) {
+    if (!assetObj?.item) {
+      setSelectedPipeIds([]);
+      setSelectedAccessoryIds([]);
+    } else if (assetObj.type === 'pipe') {
+      setSelectedPipeIds([assetObj.item.id]);
+      setSelectedAccessoryIds([]);
+    } else if (assetObj.type === 'accessory') {
+      setSelectedPipeIds([]);
+      setSelectedAccessoryIds([assetObj.item.id]);
+    }
+  }
+
+  // Keep selected IDs pruned if underlying items are deleted/replaced
+  useEffect(() => {
+    const validPipes = new Set(pipes.map((p) => p.id));
+    setSelectedPipeIds((prev) => {
+      const next = prev.filter((id) => validPipes.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [pipes]);
+
+  useEffect(() => {
+    const validAccs = new Set(accessories.map((a) => a.id));
+    setSelectedAccessoryIds((prev) => {
+      const next = prev.filter((id) => validAccs.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [accessories]);
 
   // Modals & Active Editing Target Objects
   const [pipeModal, setPipeModal] = useState(null);
@@ -161,6 +220,7 @@ export default function App() {
     const data = await res.json();
     setPipes(data.pipes || []);
     setAccessories(data.accessories || []);
+    if (data.settings) setSettings(data.settings);
     if (data.nextPipeCode) setNextPipeCode(data.nextPipeCode);
     if (data.nextAccessoryCode) setNextAccessoryCode(data.nextAccessoryCode);
   }
@@ -169,9 +229,6 @@ export default function App() {
     setLoading(true);
     try {
       await refreshAllFromServer();
-      const res = await apiFetch('/api/bootstrap');
-      const data = await res.json();
-      if (data.settings) setSettings(data.settings);
     } catch (err) {
       showToast(`Gagal memuat data: ${err.message}`);
     } finally {
@@ -854,7 +911,9 @@ export default function App() {
   }
 
   function handleToolbarDeleteButton() {
-    if (selectedAsset) {
+    if (totalSelectedCount > 1) {
+      handleBulkDeleteSelected();
+    } else if (selectedAsset) {
       handleDeleteAsset(selectedAsset);
     } else {
       handleChangeMode(mapMode === 'eraser' ? 'view' : 'eraser');
@@ -862,11 +921,350 @@ export default function App() {
   }
 
   function handleOpenEditModal(assetObj) {
-    if (!assetObj?.item) return;
+    if (totalSelectedCount > 1 && !assetObj?.item) {
+      setBulkEditOpen(true);
+      return;
+    }
+    if (totalSelectedCount > 1 && assetObj === selectedAsset) {
+      setBulkEditOpen(true);
+      return;
+    }
+    if (!assetObj?.item) {
+      if (totalSelectedCount > 1) setBulkEditOpen(true);
+      return;
+    }
     if (assetObj.type === 'pipe') {
       setPipeModal({ initialData: assetObj.item });
     } else {
       setAccessoryModal({ initialData: assetObj.item });
+    }
+  }
+
+  // =========================================================================
+  // DESIGN-APP MULTI-SELECTION, MARQUEE, GROUP MOVE, & BULK ACTIONS
+  // =========================================================================
+  function handleToggleSelectAsset(assetObj, additive = false) {
+    if (!assetObj?.item) return;
+    const id = assetObj.item.id;
+
+    if (!additive) {
+      setSelectedAsset(assetObj);
+      return;
+    }
+
+    if (assetObj.type === 'pipe') {
+      setSelectedPipeIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      );
+    } else {
+      setSelectedAccessoryIds((prev) =>
+        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      );
+    }
+  }
+
+  function handleRemoveFromSelection({ type, id }) {
+    if (type === 'pipe') {
+      setSelectedPipeIds((prev) => prev.filter((x) => x !== id));
+    } else {
+      setSelectedAccessoryIds((prev) => prev.filter((x) => x !== id));
+    }
+  }
+
+  function handleBoxSelectAssets({ pipes: boxedPipes = [], accessories: boxedAccs = [], additive = false }) {
+    const newPipeIds = boxedPipes.map((p) => p.id);
+    const newAccIds = boxedAccs.map((a) => a.id);
+
+    if (additive) {
+      setSelectedPipeIds((prev) => Array.from(new Set([...prev, ...newPipeIds])));
+      setSelectedAccessoryIds((prev) => Array.from(new Set([...prev, ...newAccIds])));
+      const addedTotal = newPipeIds.length + newAccIds.length;
+      if (addedTotal > 0) {
+        showToast(`➕ Ditambahkan ${addedTotal} objek ke pilihan.`);
+      }
+    } else {
+      setSelectedPipeIds(newPipeIds);
+      setSelectedAccessoryIds(newAccIds);
+      const total = newPipeIds.length + newAccIds.length;
+      if (total > 1) {
+        showToast(`🎯 ${total} objek terpilih (${newPipeIds.length} pipa, ${newAccIds.length} aksesoris).`);
+      } else if (total === 0) {
+        showToast('Tidak ada objek di dalam kotak seleksi.');
+      }
+    }
+  }
+
+  function handleSelectAllFiltered() {
+    const pIds = showPipes ? filteredPipes.map((p) => p.id) : [];
+    const aIds = showAccessories ? filteredAccessories.map((a) => a.id) : [];
+    setSelectedPipeIds(pIds);
+    setSelectedAccessoryIds(aIds);
+    const total = pIds.length + aIds.length;
+    if (total > 0) {
+      showToast(`✅ Dipilih semua: ${total} objek (${pIds.length} pipa, ${aIds.length} aksesoris).`);
+    }
+  }
+
+  function handleClearSelection() {
+    setSelectedPipeIds([]);
+    setSelectedAccessoryIds([]);
+    if (mapMode === 'move_selection') {
+      handleChangeMode('view');
+    }
+  }
+
+  function handleZoomToSelection() {
+    const pts = [];
+    for (const p of selectedPipes) {
+      if (Array.isArray(p.coordinates)) pts.push(...p.coordinates);
+    }
+    for (const a of selectedAccessories) {
+      pts.push([a.lat, a.lng]);
+    }
+    if (pts.length >= 2) {
+      setFlyToTarget({ bounds: pts, ts: Date.now() });
+    } else if (pts.length === 1) {
+      setFlyToTarget({ lat: pts[0][0], lng: pts[0][1], zoom: 18, ts: Date.now() });
+    }
+  }
+
+  function handleToggleMoveSelection() {
+    if (totalSelectedCount === 0) return;
+    setActiveTab('map');
+    handleChangeMode(mapMode === 'move_selection' ? 'view' : 'move_selection');
+  }
+
+  async function handleMoveSelectedAssets(deltaLat, deltaLng) {
+    if (totalSelectedCount === 0) return;
+    const beforePipes = selectedPipes.map((p) => ({
+      ...p,
+      coordinates: p.coordinates.map((pt) => [pt[0], pt[1]]),
+    }));
+    const beforeAccs = selectedAccessories.map((a) => ({ ...a }));
+    const pIds = beforePipes.map((p) => p.id);
+    const aIds = beforeAccs.map((a) => a.id);
+
+    try {
+      const res = await apiFetch('/api/assets/bulk-update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pipeIds: pIds,
+          accessoryIds: aIds,
+          deltaLat,
+          deltaLng,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menggeser objek terpilih');
+
+      const refPt = beforePipes[0]?.coordinates?.[0] || [beforeAccs[0]?.lat || 0, beforeAccs[0]?.lng || 0];
+      const movedMeters = Math.round(
+        haversineMeters(refPt[0], refPt[1], refPt[0] + deltaLat, refPt[1] + deltaLng) * 10
+      ) / 10;
+
+      pushHistory({
+        label: `Geser ${totalSelectedCount} Objek (${movedMeters} m)`,
+        undo: async () => {
+          await apiFetch('/api/assets/bulk-update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              pipeSnapshots: beforePipes,
+              accessorySnapshots: beforeAccs,
+            }),
+          });
+        },
+        redo: async () => {
+          await apiFetch('/api/assets/bulk-update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              pipeIds: pIds,
+              accessoryIds: aIds,
+              deltaLat,
+              deltaLng,
+            }),
+          });
+        },
+      });
+
+      setPipes(data.pipes || []);
+      setAccessories(data.accessories || []);
+      showToast(`✥ ${totalSelectedCount} objek digeser sejauh ${movedMeters} m (bisa di-Undo).`);
+    } catch (err) {
+      showToast(`Gagal menggeser objek: ${err.message}`);
+    }
+  }
+
+  async function handleBulkDeleteSelected() {
+    if (totalSelectedCount === 0) return;
+    const pipesSnap = selectedPipes.map((p) => ({ ...p }));
+    const accsSnap = selectedAccessories.map((a) => ({ ...a }));
+    const refIds = {
+      pipeIds: pipesSnap.map((p) => p.id),
+      accIds: accsSnap.map((a) => a.id),
+    };
+    const count = pipesSnap.length + accsSnap.length;
+
+    try {
+      const res = await apiFetch('/api/assets/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pipeIds: refIds.pipeIds,
+          accessoryIds: refIds.accIds,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus objek terpilih');
+
+      pushHistory({
+        label: `Hapus ${count} Objek`,
+        undo: async () => {
+          const r = await apiFetch('/api/assets/bulk-restore', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              pipes: pipesSnap,
+              accessories: accsSnap,
+            }),
+          });
+          const d = await r.json();
+          if (Array.isArray(d.createdPipeIds)) refIds.pipeIds = d.createdPipeIds;
+          if (Array.isArray(d.createdAccessoryIds)) refIds.accIds = d.createdAccessoryIds;
+          setSelectedPipeIds(refIds.pipeIds);
+          setSelectedAccessoryIds(refIds.accIds);
+        },
+        redo: async () => {
+          await apiFetch('/api/assets/bulk-delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              pipeIds: refIds.pipeIds,
+              accessoryIds: refIds.accIds,
+            }),
+          });
+          setSelectedPipeIds([]);
+          setSelectedAccessoryIds([]);
+        },
+      });
+
+      setPipes(data.pipes || []);
+      setAccessories(data.accessories || []);
+      if (data.nextPipeCode) setNextPipeCode(data.nextPipeCode);
+      if (data.nextAccessoryCode) setNextAccessoryCode(data.nextAccessoryCode);
+      setSelectedPipeIds([]);
+      setSelectedAccessoryIds([]);
+      if (mapMode === 'move_selection') handleChangeMode('view');
+      showToast(`🗑️ ${count} objek dihapus sekaligus (klik Undo / Ctrl+Z untuk mengembalikan).`);
+    } catch (err) {
+      showToast(`Gagal hapus massal: ${err.message}`);
+    }
+  }
+
+  async function handleSaveBulkEdit({ pipePatch, accessoryPatch }) {
+    const beforePipes = selectedPipes.map((p) => ({ ...p }));
+    const beforeAccs = selectedAccessories.map((a) => ({ ...a }));
+    const pIds = beforePipes.map((p) => p.id);
+    const aIds = beforeAccs.map((a) => a.id);
+    const count = pIds.length + aIds.length;
+
+    const res = await apiFetch('/api/assets/bulk-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pipeIds: pIds,
+        accessoryIds: aIds,
+        pipePatch,
+        accessoryPatch,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memperbarui data massal');
+
+    pushHistory({
+      label: `Edit Massal ${count} Objek`,
+      undo: async () => {
+        await apiFetch('/api/assets/bulk-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pipeSnapshots: beforePipes,
+            accessorySnapshots: beforeAccs,
+          }),
+        });
+      },
+      redo: async () => {
+        await apiFetch('/api/assets/bulk-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pipeIds: pIds,
+            accessoryIds: aIds,
+            pipePatch,
+            accessoryPatch,
+          }),
+        });
+      },
+    });
+
+    setPipes(data.pipes || []);
+    setAccessories(data.accessories || []);
+    setBulkEditOpen(false);
+    showToast(`✅ Berhasil memperbarui atribut ${count} objek terpilih!`);
+  }
+
+  async function handleMergeTwoSelectedPipes() {
+    if (selectedPipes.length !== 2) return;
+    const [p1Snapshot, p2Snapshot] = selectedPipes.map((p) => ({ ...p }));
+    try {
+      const res = await apiFetch('/api/pipes/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ firstPipeId: p1Snapshot.id, secondPipeId: p2Snapshot.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menggabungkan pipa');
+
+      const mergeRef = { p1Id: p1Snapshot.id, p2CurrentId: p2Snapshot.id };
+      pushHistory({
+        label: `Gabung ${p1Snapshot.code} + ${p2Snapshot.code}`,
+        undo: async () => {
+          await apiFetch(`/api/pipes/${mergeRef.p1Id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...p1Snapshot, recalc_installed_length: true }),
+          });
+          const r2 = await apiFetch('/api/pipes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(p2Snapshot),
+          });
+          const d2 = await r2.json();
+          if (d2.pipe?.id) mergeRef.p2CurrentId = d2.pipe.id;
+        },
+        redo: async () => {
+          await apiFetch('/api/pipes/merge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ firstPipeId: mergeRef.p1Id, secondPipeId: mergeRef.p2CurrentId }),
+          });
+        },
+      });
+
+      setPipes((prev) =>
+        prev
+          .filter((p) => p.id !== p2Snapshot.id)
+          .map((p) => (p.id === data.mergedPipe.id ? data.mergedPipe : p))
+      );
+      if (data.nextPipeCode) setNextPipeCode(data.nextPipeCode);
+      setSelectedAsset({ type: 'pipe', item: data.mergedPipe });
+      showToast(
+        `🔗 Berhasil digabung menjadi ${data.mergedPipe.code} (${data.mergedPipe.length_installed_m} m)!`
+      );
+    } catch (err) {
+      showToast(`Gagal gabung pipa: ${err.message}`);
     }
   }
 
@@ -969,13 +1367,18 @@ export default function App() {
   // Global CAD Keyboard Shortcuts
   useEffect(() => {
     function onKeyDown(e) {
-      if (pipeModal || accessoryModal || settingsOpen || saveImportModal) return;
+      if (pipeModal || accessoryModal || bulkEditOpen || settingsOpen || saveImportModal) return;
       const tag = document.activeElement?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
       const key = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
 
+      if (ctrl && key === 'a' && (activeTab === 'map' || activeTab === 'table')) {
+        e.preventDefault();
+        handleSelectAllFiltered();
+        return;
+      }
       if (ctrl && key === 's') {
         e.preventDefault();
         setSaveImportModal('save');
@@ -1012,6 +1415,9 @@ export default function App() {
         } else if (mapMode === 'move_accessory') {
           e.preventDefault();
           mapComponentRef.current?.saveCurrentMoveAccessory();
+        } else if (mapMode === 'move_selection') {
+          e.preventDefault();
+          handleChangeMode('view');
         }
         return;
       }
@@ -1024,21 +1430,30 @@ export default function App() {
         e.preventDefault();
         if (mapMode === 'draw_pipe' && mapComponentRef.current?.hasActiveDrawSegments()) {
           mapComponentRef.current.clearDrawSegments();
-        } else {
+        } else if (mapMode !== 'view') {
           handleChangeMode('view');
+        } else if (totalSelectedCount > 0) {
+          handleClearSelection();
         }
         return;
       }
 
       if (!ctrl && !e.altKey && activeTab === 'map') {
         if (key === 'v') handleChangeMode('view');
+        else if (key === 'b') handleChangeMode(mapMode === 'box_select' ? 'view' : 'box_select');
+        else if (key === 'g' && totalSelectedCount > 0) handleToggleMoveSelection();
         else if (key === 'p') handleSelectDrawPipeMethod('road');
         else if (key === 'l') handleSelectDrawPipeMethod('straight');
         else if (key === 'a') handleChangeMode('place_accessory');
         else if (key === 'e') handleActivateVertexEdit();
         else if (key === 's') handleChangeMode('split_pipe');
-        else if (key === 'm') handleChangeMode('merge_pipe');
-        else if (key === 'r' && mapMode === 'draw_pipe') {
+        else if (key === 'm') {
+          if (selectedPipes.length === 2 && selectedAccessories.length === 0) {
+            handleMergeTwoSelectedPipes();
+          } else {
+            handleChangeMode('merge_pipe');
+          }
+        } else if (key === 'r' && mapMode === 'draw_pipe') {
           setDrawMethod((prev) => (prev === 'road' ? 'straight' : 'road'));
         } else if (key === 'o') {
           setRoadOffsetSide((prev) =>
@@ -1203,8 +1618,12 @@ export default function App() {
           splitInsertOption={splitInsertOption}
           setSplitInsertOption={setSplitInsertOption}
           selectedAsset={selectedAsset}
+          selectedCount={totalSelectedCount}
+          onSelectAll={handleSelectAllFiltered}
+          onClearSelection={handleClearSelection}
           onOpenEditAttributeModal={handleOpenEditModal}
           onActivateVertexEdit={handleActivateVertexEdit}
+          onToggleMoveSelection={handleToggleMoveSelection}
           onDeleteAction={handleToolbarDeleteButton}
           canUndo={canUndo}
           canRedo={canRedo}
@@ -1388,16 +1807,24 @@ export default function App() {
                     </div>
                   ) : (
                     filteredPipes.map((p) => {
-                      const active =
-                        selectedAsset?.type === 'pipe' && selectedAsset?.item?.id === p.id;
+                      const active = selectedPipeIdSet.has(p.id);
                       const color = getPipeColor(p, colorMode);
                       return (
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => focusOnAsset({ type: 'pipe', item: p })}
+                          onClick={(e) => {
+                            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                              handleToggleSelectAsset({ type: 'pipe', item: p }, true);
+                            } else {
+                              focusOnAsset({ type: 'pipe', item: p });
+                            }
+                          }}
+                          title="Klik untuk fokus • Shift/Ctrl+Klik untuk pilih beberapa sekaligus"
                           className={`block w-full px-3.5 py-2.5 text-left transition ${
-                            active ? 'bg-sky-50' : 'hover:bg-slate-50'
+                            active
+                              ? 'border-l-4 border-sky-600 bg-sky-50'
+                              : 'hover:bg-slate-50'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -1434,16 +1861,24 @@ export default function App() {
                   </div>
                 ) : (
                   filteredAccessories.map((a) => {
-                    const active =
-                      selectedAsset?.type === 'accessory' && selectedAsset?.item?.id === a.id;
+                    const active = selectedAccIdSet.has(a.id);
                     const meta = getAccessoryMeta(a.category, a.sub_type);
                     return (
                       <button
                         key={a.id}
                         type="button"
-                        onClick={() => focusOnAsset({ type: 'accessory', item: a })}
+                        onClick={(e) => {
+                          if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                            handleToggleSelectAsset({ type: 'accessory', item: a }, true);
+                          } else {
+                            focusOnAsset({ type: 'accessory', item: a });
+                          }
+                        }}
+                        title="Klik untuk fokus • Shift/Ctrl+Klik untuk pilih beberapa sekaligus"
                         className={`block w-full px-3.5 py-2.5 text-left transition ${
-                          active ? 'bg-teal-50' : 'hover:bg-slate-50'
+                          active
+                            ? 'border-l-4 border-teal-600 bg-teal-50'
+                            : 'hover:bg-slate-50'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1490,6 +1925,12 @@ export default function App() {
               allAccessories={accessories}
               selectedAsset={selectedAsset}
               onSelectAsset={setSelectedAsset}
+              selectedPipeIds={selectedPipeIds}
+              selectedAccessoryIds={selectedAccessoryIds}
+              onToggleSelectAsset={handleToggleSelectAsset}
+              onBoxSelectAssets={handleBoxSelectAssets}
+              onClearSelection={handleClearSelection}
+              onMoveSelectedAssets={handleMoveSelectedAssets}
               mode={mapMode}
               setMode={handleChangeMode}
               drawMethod={drawMethod}
@@ -1540,33 +1981,61 @@ export default function App() {
               defaultZoom={Number(settings.default_zoom) || 15}
             />
 
-            {mapMode === 'view' && selectedAsset && (
-              <AssetDetailCard
-                selectedAsset={selectedAsset}
-                onClose={() => setSelectedAsset(null)}
-                onEditData={handleOpenEditModal}
-                onEditGeometry={handlePickAssetForVertexEdit}
-                onDuplicateParallel={(pipeItem) => {
-                  setPipeModal({
-                    parallelSourcePipe: pipeItem,
-                    initialOffsetSide: roadOffsetSide === 'left' ? 'left' : 'right',
-                    initialOffsetDist: Math.max(3, Number(roadOffsetDist) || 4),
-                  });
-                }}
-                onSplitPipe={(pipeItem) => {
-                  setSplittingPipe(pipeItem);
-                  setMapMode('split_pipe');
-                }}
-                onDelete={handleDeleteAsset}
-                onZoomTo={focusOnAsset}
-              />
-            )}
+            {(mapMode === 'view' || mapMode === 'box_select') &&
+              totalSelectedCount === 1 &&
+              selectedAsset && (
+                <AssetDetailCard
+                  selectedAsset={selectedAsset}
+                  onClose={handleClearSelection}
+                  onEditData={handleOpenEditModal}
+                  onEditGeometry={handlePickAssetForVertexEdit}
+                  onDuplicateParallel={(pipeItem) => {
+                    setPipeModal({
+                      parallelSourcePipe: pipeItem,
+                      initialOffsetSide: roadOffsetSide === 'left' ? 'left' : 'right',
+                      initialOffsetDist: Math.max(3, Number(roadOffsetDist) || 4),
+                    });
+                  }}
+                  onSplitPipe={(pipeItem) => {
+                    setSplittingPipe(pipeItem);
+                    setMapMode('split_pipe');
+                  }}
+                  onDelete={handleDeleteAsset}
+                  onZoomTo={focusOnAsset}
+                />
+              )}
+
+            {(mapMode === 'view' || mapMode === 'box_select' || mapMode === 'move_selection') &&
+              totalSelectedCount >= 2 && (
+                <MultiSelectCard
+                  selectedPipes={selectedPipes}
+                  selectedAccessories={selectedAccessories}
+                  colorMode={colorMode}
+                  isMoveMode={mapMode === 'move_selection'}
+                  onRemoveItem={handleRemoveFromSelection}
+                  onClearSelection={handleClearSelection}
+                  onZoomSelection={handleZoomToSelection}
+                  onToggleMoveSelection={handleToggleMoveSelection}
+                  onOpenBulkEdit={() => setBulkEditOpen(true)}
+                  onMergeSelectedPipes={handleMergeTwoSelectedPipes}
+                  onBulkDelete={handleBulkDeleteSelected}
+                />
+              )}
           </div>
 
           {activeTab === 'table' && (
             <AssetTableView
               pipes={filteredPipes}
               accessories={filteredAccessories}
+              selectedPipeIds={selectedPipeIds}
+              selectedAccessoryIds={selectedAccessoryIds}
+              onToggleSelectAsset={handleToggleSelectAsset}
+              onSetSelectedIds={(pIds, aIds) => {
+                setSelectedPipeIds(pIds);
+                setSelectedAccessoryIds(aIds);
+              }}
+              onOpenBulkEdit={() => setBulkEditOpen(true)}
+              onBulkDelete={handleBulkDeleteSelected}
               onJumpToMap={focusOnAsset}
               onEditAsset={handleOpenEditModal}
               onDeleteAsset={handleDeleteAsset}
@@ -1589,6 +2058,16 @@ export default function App() {
       </div>
 
       {/* Modals */}
+      {bulkEditOpen && totalSelectedCount >= 1 && (
+        <BulkEditModal
+          selectedPipes={selectedPipes}
+          selectedAccessories={selectedAccessories}
+          existingZones={allZones}
+          onSave={handleSaveBulkEdit}
+          onClose={() => setBulkEditOpen(false)}
+        />
+      )}
+
       {pipeModal && (
         <PipeFormModal
           initialData={pipeModal.initialData}
