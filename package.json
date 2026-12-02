@@ -1,0 +1,28 @@
+{
+  "name": "gis-pipa-pdam",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Aplikasi WebGIS Inventaris Jaringan Pipa & Aksesoris Air Bersih / PDAM",
+  "scripts": {
+    "dev": "node server/index.js --dev",
+    "build": "vite build",
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.511.0",
+    "multer": "^2.0.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/leaflet": "^1.9.18",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.7",
+    "vite": "^6.3.5"
+  }
+}
