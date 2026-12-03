@@ -116,6 +116,11 @@ function flattenSegments(segments) {
   return result;
 }
 
+function getPipeNetworkType(pipe) {
+  const val = String(pipe?.network_type || '').trim();
+  return val || 'Distribusi Pembagi (Sekunder)';
+}
+
 const NetworkMap = forwardRef(function NetworkMap(
   {
     sidebarOpen,
@@ -155,6 +160,8 @@ const NetworkMap = forwardRef(function NetworkMap(
     setColorMode,
     showPipes,
     setShowPipes,
+    hiddenNetworkTypes = [],
+    setHiddenNetworkTypes,
     showAccessories,
     setShowAccessories,
     showLabels,
@@ -205,18 +212,53 @@ const NetworkMap = forwardRef(function NetworkMap(
   const [marqueePreview, setMarqueePreview] = useState({ pipeIds: [], accIds: [] });
   const [groupDragDelta, setGroupDragDelta] = useState(null); // [deltaLat, deltaLng]
 
+  const hiddenNetworkSet = useMemo(() => new Set(hiddenNetworkTypes), [hiddenNetworkTypes]);
+
+  const networkTypeLayers = useMemo(() => {
+    const counts = new Map();
+    for (const p of pipes) {
+      const nt = getPipeNetworkType(p);
+      counts.set(nt, (counts.get(nt) || 0) + 1);
+    }
+    const list = NETWORK_TYPES.map((n) => ({
+      value: n.value,
+      color: n.color,
+      count: counts.get(n.value) || 0,
+    }));
+    const known = new Set(NETWORK_TYPES.map((n) => n.value));
+    for (const [nt, count] of counts.entries()) {
+      if (!known.has(nt)) {
+        list.push({ value: nt, color: '#64748b', count });
+      }
+    }
+    return list;
+  }, [pipes]);
+
+  const visiblePipes = useMemo(
+    () =>
+      showPipes
+        ? pipes.filter((p) => !hiddenNetworkSet.has(getPipeNetworkType(p)))
+        : [],
+    [pipes, showPipes, hiddenNetworkSet]
+  );
+
   const selectedPipeSet = useMemo(() => new Set(selectedPipeIds), [selectedPipeIds]);
   const selectedAccSet = useMemo(() => new Set(selectedAccessoryIds), [selectedAccessoryIds]);
   const marqueePipeSet = useMemo(() => new Set(marqueePreview.pipeIds), [marqueePreview.pipeIds]);
   const marqueeAccSet = useMemo(() => new Set(marqueePreview.accIds), [marqueePreview.accIds]);
 
   const selectedPipeObjects = useMemo(
-    () => allPipes.filter((p) => selectedPipeSet.has(p.id)),
-    [allPipes, selectedPipeSet]
+    () =>
+      showPipes
+        ? allPipes.filter(
+            (p) => selectedPipeSet.has(p.id) && !hiddenNetworkSet.has(getPipeNetworkType(p))
+          )
+        : [],
+    [allPipes, selectedPipeSet, showPipes, hiddenNetworkSet]
   );
   const selectedAccObjects = useMemo(
-    () => allAccessories.filter((a) => selectedAccSet.has(a.id)),
-    [allAccessories, selectedAccSet]
+    () => (showAccessories ? allAccessories.filter((a) => selectedAccSet.has(a.id)) : []),
+    [allAccessories, selectedAccSet, showAccessories]
   );
   const totalSelectedCount = selectedPipeObjects.length + selectedAccObjects.length;
 
@@ -290,7 +332,7 @@ const NetworkMap = forwardRef(function NetworkMap(
   const quickSaveAccRef = useRef(quickSaveAcc);
   const splitInsertOptionRef = useRef(splitInsertOption);
   const splittingPipeRef = useRef(splittingPipe);
-  const pipesRef = useRef(pipes);
+  const pipesRef = useRef(visiblePipes);
   const accessoriesRef = useRef(accessories);
   const allPipesRef = useRef(allPipes);
   const allAccessoriesRef = useRef(allAccessories);
@@ -318,7 +360,7 @@ const NetworkMap = forwardRef(function NetworkMap(
   useEffect(() => { quickSaveAccRef.current = quickSaveAcc; }, [quickSaveAcc]);
   useEffect(() => { splitInsertOptionRef.current = splitInsertOption; }, [splitInsertOption]);
   useEffect(() => { splittingPipeRef.current = splittingPipe; }, [splittingPipe]);
-  useEffect(() => { pipesRef.current = pipes; }, [pipes]);
+  useEffect(() => { pipesRef.current = visiblePipes; }, [visiblePipes]);
   useEffect(() => { accessoriesRef.current = accessories; }, [accessories]);
   useEffect(() => { allPipesRef.current = allPipes; }, [allPipes]);
   useEffect(() => { allAccessoriesRef.current = allAccessories; }, [allAccessories]);
@@ -601,7 +643,7 @@ const NetworkMap = forwardRef(function NetworkMap(
       if (currentMode === 'split_pipe') {
         const candidatePipes = splittingPipeRef.current
           ? [splittingPipeRef.current]
-          : allPipesRef.current;
+          : pipesRef.current;
         const proj = findNearestPipeProjection(lat, lng, candidatePipes, 45);
         if (!proj) return;
         const opt = splitInsertOptionRef.current;
@@ -619,8 +661,8 @@ const NetworkMap = forwardRef(function NetworkMap(
         const snapped = snapCoordinate(
           lat,
           lng,
-          allPipesRef.current,
-          allAccessoriesRef.current,
+          pipesRef.current,
+          showAccessoriesRef.current ? accessoriesRef.current : [],
           20
         );
         lat = snapped.lat;
@@ -638,7 +680,7 @@ const NetworkMap = forwardRef(function NetworkMap(
       } else if (currentMode === 'place_accessory') {
         if (quickSaveAccRef.current) {
           const preset = selectedAccPresetRef.current;
-          const nearPipe = findNearestPipeProjection(cleanLat, cleanLng, allPipesRef.current, 25);
+          const nearPipe = findNearestPipeProjection(cleanLat, cleanLng, pipesRef.current, 25);
           const inheritedDia = nearPipe?.pipe?.diameter_mm || 100;
           const inheritedZone =
             nearPipe?.pipe?.dma_zone || pipePresetRef.current.dma_zone || 'DMA-01 Pusat Kota';
@@ -700,7 +742,7 @@ const NetworkMap = forwardRef(function NetworkMap(
       if (currentMode === 'split_pipe') {
         const candidatePipes = splittingPipeRef.current
           ? [splittingPipeRef.current]
-          : allPipesRef.current;
+          : pipesRef.current;
         const proj = findNearestPipeProjection(lat, lng, candidatePipes, 45);
         setSplitHoverInfo(proj ? { pipe: proj.pipe, lat: proj.lat, lng: proj.lng } : null);
         return;
@@ -714,8 +756,8 @@ const NetworkMap = forwardRef(function NetworkMap(
         const snapped = snapCoordinate(
           lat,
           lng,
-          allPipesRef.current,
-          allAccessoriesRef.current,
+          pipesRef.current,
+          showAccessoriesRef.current ? accessoriesRef.current : [],
           20
         );
         setSnapInfo(snapped.snapped ? snapped : null);
@@ -1027,7 +1069,7 @@ const NetworkMap = forwardRef(function NetworkMap(
 
     if (!showPipes) return;
 
-    for (const pipe of pipes) {
+    for (const pipe of visiblePipes) {
       if (mode === 'edit_pipe_geom' && editingPipe?.id === pipe.id) continue;
       const coords = pipe.coordinates;
       if (!Array.isArray(coords) || coords.length < 2) continue;
@@ -1095,7 +1137,7 @@ const NetworkMap = forwardRef(function NetworkMap(
                     ? '🎯 Klik / Shift+Klik Pilih: '
                     : '';
         line.bindTooltip(
-          `${prefix}<b>${escapeHtml(pipe.code)}</b> — ${escapeHtml(pipe.name)}<br/>${escapeHtml(pipe.material)} Ø${pipe.diameter_mm} mm (${formatMeters(pipe.length_installed_m)})`,
+          `${prefix}<b>${escapeHtml(pipe.code)}</b> — ${escapeHtml(pipe.name)}<br/>${escapeHtml(getPipeNetworkType(pipe))} • ${escapeHtml(pipe.material)} Ø${pipe.diameter_mm} mm (${formatMeters(pipe.length_installed_m)})`,
           { sticky: true }
         );
       }
@@ -1137,7 +1179,7 @@ const NetworkMap = forwardRef(function NetworkMap(
       line.addTo(group);
     }
   }, [
-    pipes,
+    visiblePipes,
     showPipes,
     showLabels,
     colorMode,
@@ -1231,7 +1273,7 @@ const NetworkMap = forwardRef(function NetworkMap(
 
     // 2. Highlight pipes in active selection or live marquee sweep
     if (showPipes) {
-      for (const pipe of pipes) {
+      for (const pipe of visiblePipes) {
         const inSelection = selectedPipeSet.has(pipe.id);
         const inMarquee = marqueePipeSet.has(pipe.id);
         if (!inSelection && !inMarquee) continue;
@@ -1374,7 +1416,7 @@ const NetworkMap = forwardRef(function NetworkMap(
       }
     }
   }, [
-    pipes,
+    visiblePipes,
     accessories,
     showPipes,
     showAccessories,
@@ -1690,17 +1732,49 @@ const NetworkMap = forwardRef(function NetworkMap(
     const map = mapRef.current;
     if (!map) return;
     const allLatLngs = [];
-    for (const p of pipes) {
+    for (const p of visiblePipes) {
       if (Array.isArray(p.coordinates)) allLatLngs.push(...p.coordinates);
     }
-    for (const a of accessories) {
-      allLatLngs.push([a.lat, a.lng]);
+    if (showAccessories) {
+      for (const a of accessories) {
+        allLatLngs.push([a.lat, a.lng]);
+      }
     }
     if (allLatLngs.length >= 2) {
       map.flyToBounds(L.latLngBounds(allLatLngs), { padding: [50, 50], maxZoom: 17, duration: 0.6 });
     } else if (allLatLngs.length === 1) {
       map.flyTo(allLatLngs[0], 17, { duration: 0.6 });
     }
+  }
+
+  function handleToggleNetworkLayer(ntValue, checked) {
+    if (!setHiddenNetworkTypes) return;
+    if (checked) {
+      if (!showPipes) {
+        setShowPipes(true);
+        setHiddenNetworkTypes(
+          networkTypeLayers.map((l) => l.value).filter((v) => v !== ntValue)
+        );
+      } else {
+        setHiddenNetworkTypes((prev) => prev.filter((item) => item !== ntValue));
+      }
+    } else {
+      setHiddenNetworkTypes((prev) => (prev.includes(ntValue) ? prev : [...prev, ntValue]));
+    }
+  }
+
+  function handleOnlyPrimaryNetwork() {
+    setShowPipes(true);
+    setHiddenNetworkTypes?.(
+      networkTypeLayers
+        .map((l) => l.value)
+        .filter((v) => v !== 'Distribusi Utama (Primer)')
+    );
+  }
+
+  function handleShowAllNetworkLayers() {
+    setShowPipes(true);
+    setHiddenNetworkTypes?.([]);
   }
 
   function handleLocateUser() {
@@ -1952,33 +2026,142 @@ const NetworkMap = forwardRef(function NetworkMap(
             <button
               type="button"
               onClick={() => setLayerMenuOpen((v) => !v)}
-              className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur hover:bg-slate-50"
+              className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold shadow-md backdrop-blur transition ${
+                hiddenNetworkTypes.length > 0 || !showPipes || !showAccessories
+                  ? 'border-sky-300 bg-sky-50/95 text-sky-800'
+                  : 'border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50'
+              }`}
             >
               <Layers className="h-3.5 w-3.5 text-sky-600" />
               <span>Peta & Layer</span>
+              {showPipes && hiddenNetworkTypes.length > 0 && (
+                <span
+                  title="Sebagian layer fungsi jaringan sedang disembunyikan"
+                  className="ml-0.5 rounded-full bg-sky-600 px-1.5 py-0.2 text-[10px] font-extrabold text-white"
+                >
+                  {Math.max(0, networkTypeLayers.length - hiddenNetworkTypes.length)}/
+                  {networkTypeLayers.length}
+                </span>
+              )}
             </button>
 
             {layerMenuOpen && (
-              <div className="absolute right-0 mt-1.5 max-h-[calc(100vh-5.5rem)] w-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:left-0 sm:right-auto">
-                <div className="mb-2 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-                  Peta Dasar (Basemap)
-                </div>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {Object.entries(BASEMAPS).map(([key, bm]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setBasemapKey(key)}
-                      className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition ${
-                        basemapKey === key
-                          ? 'bg-sky-600 text-white'
-                          : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span>{bm.name}</span>
-                      {basemapKey === key && <Check className="h-3.5 w-3.5" />}
-                    </button>
-                  ))}
+              <div className="absolute right-0 mt-1.5 max-h-[calc(100vh-5.5rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:left-0 sm:right-auto">
+                {/* Layer Fungsi Jaringan Pipa (Checklist) */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                      Layer Fungsi Jaringan
+                    </span>
+                    {setHiddenNetworkTypes && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={handleOnlyPrimaryNetwork}
+                          title="Sembunyikan jaringan lain & tampilkan hanya Distribusi Utama (Primer)"
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition ${
+                            showPipes &&
+                            !hiddenNetworkSet.has('Distribusi Utama (Primer)') &&
+                            hiddenNetworkTypes.length === networkTypeLayers.length - 1
+                              ? 'border-sky-600 bg-sky-600 text-white'
+                              : 'border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100'
+                          }`}
+                        >
+                          Hanya Utama
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleShowAllNetworkLayers}
+                          title="Tampilkan kembali seluruh layer fungsi jaringan pipa"
+                          className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition ${
+                            showPipes && hiddenNetworkTypes.length === 0
+                              ? 'border-slate-700 bg-slate-800 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          Semua
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 rounded-xl border border-slate-100 bg-slate-50/70 p-2">
+                    {networkTypeLayers.map((layer) => {
+                      const isChecked = showPipes && !hiddenNetworkSet.has(layer.value);
+                      return (
+                        <label
+                          key={layer.value}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs transition hover:bg-white ${
+                            isChecked ? 'font-medium text-slate-800' : 'text-slate-400'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) =>
+                                handleToggleNetworkLayer(layer.value, e.target.checked)
+                              }
+                              className="h-3.5 w-3.5 shrink-0 rounded accent-sky-600"
+                            />
+                            <span
+                              className="inline-block h-2 w-2.5 shrink-0 rounded-full"
+                              style={{
+                                backgroundColor: layer.color,
+                                opacity: isChecked ? 1 : 0.4,
+                              }}
+                            />
+                            <span className="truncate">{layer.value}</span>
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
+                              layer.count > 0
+                                ? isChecked
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-slate-200/80 text-slate-500'
+                                : 'bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            {layer.count}
+                          </span>
+                        </label>
+                      );
+                    })}
+
+                    {showPipes && pipes.length > 0 && visiblePipes.length === 0 && (
+                      <div className="mt-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10.5px] leading-snug font-medium text-amber-800">
+                        Belum ada ruas pipa pada layer yang dicentang. Ubah atribut{' '}
+                        <b>Fungsi Jaringan</b> pipa melalui tombol <b>Edit Data</b> jika diperlukan.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5 pt-0.5">
+                    <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
+                      <span>Tampilkan Seluruh Layer Pipa</span>
+                      <input
+                        type="checkbox"
+                        checked={showPipes}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setShowPipes(next);
+                          if (next && hiddenNetworkTypes.length >= networkTypeLayers.length) {
+                            setHiddenNetworkTypes?.([]);
+                          }
+                        }}
+                        className="h-4 w-4 rounded accent-sky-600"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
+                      <span>Tampilkan Layer Aksesoris</span>
+                      <input
+                        type="checkbox"
+                        checked={showAccessories}
+                        onChange={(e) => setShowAccessories(e.target.checked)}
+                        className="h-4 w-4 rounded accent-sky-600"
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 <div className="mt-3 mb-2 border-t border-slate-100 pt-2.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
@@ -2070,25 +2253,25 @@ const NetworkMap = forwardRef(function NetworkMap(
                   </div>
                 )}
 
-                <div className="mt-3 border-t border-slate-100 pt-2.5 space-y-1.5">
-                  <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
-                    <span>Tampilkan Layer Pipa</span>
-                    <input
-                      type="checkbox"
-                      checked={showPipes}
-                      onChange={(e) => setShowPipes(e.target.checked)}
-                      className="h-4 w-4 rounded accent-sky-600"
-                    />
-                  </label>
-                  <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-slate-700">
-                    <span>Tampilkan Layer Aksesoris</span>
-                    <input
-                      type="checkbox"
-                      checked={showAccessories}
-                      onChange={(e) => setShowAccessories(e.target.checked)}
-                      className="h-4 w-4 rounded accent-sky-600"
-                    />
-                  </label>
+                <div className="mt-3 mb-2 border-t border-slate-100 pt-2.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                  Peta Dasar (Basemap)
+                </div>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {Object.entries(BASEMAPS).map(([key, bm]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setBasemapKey(key)}
+                      className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition ${
+                        basemapKey === key
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{bm.name}</span>
+                      {basemapKey === key && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -2152,15 +2335,23 @@ const NetworkMap = forwardRef(function NetworkMap(
                     </div>
                   ))}
                 {colorMode === 'network_type' &&
-                  NETWORK_TYPES.map((n) => (
-                    <div key={n.value} className="flex items-center gap-2 text-slate-700">
-                      <span
-                        className="inline-block h-1.5 w-5 rounded-full"
-                        style={{ backgroundColor: n.color }}
-                      />
-                      <span className="truncate">{n.value}</span>
-                    </div>
-                  ))}
+                  NETWORK_TYPES.map((n) => {
+                    const isHidden = !showPipes || hiddenNetworkSet.has(n.value);
+                    return (
+                      <div
+                        key={n.value}
+                        className={`flex items-center gap-2 ${
+                          isHidden ? 'text-slate-400 line-through' : 'text-slate-700'
+                        }`}
+                      >
+                        <span
+                          className="inline-block h-1.5 w-5 rounded-full"
+                          style={{ backgroundColor: n.color, opacity: isHidden ? 0.35 : 1 }}
+                        />
+                        <span className="truncate">{n.value}</span>
+                      </div>
+                    );
+                  })}
                 {colorMode === 'condition' &&
                   PIPE_CONDITIONS.map((c) => (
                     <div key={c.value} className="flex items-center gap-2 text-slate-700">

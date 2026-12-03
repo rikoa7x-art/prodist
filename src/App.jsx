@@ -101,6 +101,7 @@ export default function App() {
   // Map Display Settings (Default to PDAM standard diameter colors!)
   const [colorMode, setColorMode] = useState('diameter');
   const [showPipes, setShowPipes] = useState(true);
+  const [hiddenNetworkTypes, setHiddenNetworkTypes] = useState([]);
   const [showAccessories, setShowAccessories] = useState(true);
   const [showLabels, setShowLabels] = useState(false);
   const [pipeStyle, setPipeStyle] = useState(() => {
@@ -1955,6 +1956,8 @@ export default function App() {
               setColorMode={setColorMode}
               showPipes={showPipes}
               setShowPipes={setShowPipes}
+              hiddenNetworkTypes={hiddenNetworkTypes}
+              setHiddenNetworkTypes={setHiddenNetworkTypes}
               showAccessories={showAccessories}
               setShowAccessories={setShowAccessories}
               showLabels={showLabels}
