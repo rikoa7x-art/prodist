@@ -185,7 +185,16 @@ const NetworkMap = forwardRef(function NetworkMap(
   const suppressNextClickRef = useRef(false);
   const spacePressedRef = useRef(false);
 
-  const [basemapKey, setBasemapKey] = useState('osm');
+  const [basemapKey, setBasemapKey] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sijaring_basemap');
+      if (saved && BASEMAPS[saved]) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'osm';
+  });
+  const activeBasemapRef = useRef(basemapKey);
   const [legendOpen, setLegendOpen] = useState(
     typeof window !== 'undefined' ? window.innerWidth >= 960 : false
   );
@@ -558,6 +567,7 @@ const NetworkMap = forwardRef(function NetworkMap(
     const map = L.map(containerRef.current, {
       center: defaultCenter || [-6.9147, 107.6098],
       zoom: defaultZoom || 15,
+      maxZoom: 22,
       zoomControl: false,
       doubleClickZoom: false,
       boxZoom: false,
@@ -566,10 +576,13 @@ const NetworkMap = forwardRef(function NetworkMap(
     L.control.zoom({ position: 'bottomright' }).addTo(map);
     L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 
-    const base = BASEMAPS[basemapKey];
+    const base = BASEMAPS[basemapKey] || BASEMAPS.osm;
+    activeBasemapRef.current = basemapKey;
     tileLayerRef.current = L.tileLayer(base.url, {
       attribution: base.attribution,
-      maxZoom: base.maxZoom,
+      subdomains: base.subdomains ?? 'abc',
+      maxZoom: base.maxZoom ?? 22,
+      maxNativeZoom: base.maxNativeZoom ?? base.maxZoom ?? 19,
     }).addTo(map);
 
     pipesLayerRef.current = L.layerGroup().addTo(map);
@@ -727,9 +740,27 @@ const NetworkMap = forwardRef(function NetworkMap(
   }, []);
 
   useEffect(() => {
-    if (!mapRef.current || !tileLayerRef.current) return;
+    try {
+      localStorage.setItem('sijaring_basemap', basemapKey);
+    } catch {
+      // ignore storage errors
+    }
+    const map = mapRef.current;
+    if (!map || activeBasemapRef.current === basemapKey) return;
+    activeBasemapRef.current = basemapKey;
+
     const base = BASEMAPS[basemapKey] || BASEMAPS.osm;
-    tileLayerRef.current.setUrl(base.url);
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    const nextLayer = L.tileLayer(base.url, {
+      attribution: base.attribution,
+      subdomains: base.subdomains ?? 'abc',
+      maxZoom: base.maxZoom ?? 22,
+      maxNativeZoom: base.maxNativeZoom ?? base.maxZoom ?? 19,
+    }).addTo(map);
+    nextLayer.bringToBack();
+    tileLayerRef.current = nextLayer;
   }, [basemapKey]);
 
   useEffect(() => {
@@ -1017,8 +1048,9 @@ const NetworkMap = forwardRef(function NetworkMap(
           interactive: false,
         }).addTo(group);
       } else if (pipeStyle.casing !== false) {
+        const isDarkBasemap = Boolean(BASEMAPS[basemapKey]?.isDark);
         const useDarkBorder =
-          basemapKey !== 'satellite' && colorMode === 'diameter' && diaMeta.needsDarkCasing;
+          !isDarkBasemap && colorMode === 'diameter' && diaMeta.needsDarkCasing;
         const casingExtra = Math.max(1.0, weight * 0.45);
         L.polyline(coords, {
           color: useDarkBorder ? '#1e293b' : '#ffffff',
@@ -1927,7 +1959,7 @@ const NetworkMap = forwardRef(function NetworkMap(
             </button>
 
             {layerMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-64 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:left-0 sm:right-auto">
+              <div className="absolute right-0 mt-1.5 max-h-[calc(100vh-5.5rem)] w-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:left-0 sm:right-auto">
                 <div className="mb-2 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
                   Peta Dasar (Basemap)
                 </div>
