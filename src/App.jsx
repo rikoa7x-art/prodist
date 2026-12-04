@@ -32,6 +32,7 @@ import {
   formatMeters,
   haversineMeters,
 } from './constants/pdamConfig';
+import { AccessorySymbol } from './utils/accessorySymbols';
 import { apiFetch } from './utils/apiFetch';
 
 export default function App() {
@@ -1884,12 +1885,11 @@ export default function App() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">
-                            <span
-                              className="inline-flex items-center justify-center rounded px-1.5 py-0.5 text-[9px] font-extrabold text-white"
-                              style={{ backgroundColor: meta.color }}
-                            >
-                              {meta.short}
-                            </span>
+                            <AccessorySymbol
+                              category={a.category}
+                              subType={a.sub_type}
+                              size={15}
+                            />
                             <span className="font-mono text-[11px] font-bold text-teal-700">
                               {a.code}
                             </span>

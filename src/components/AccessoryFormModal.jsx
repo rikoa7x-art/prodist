@@ -7,6 +7,7 @@ import {
   ACCESSORY_CONDITIONS,
   PIPE_DIAMETERS,
 } from '../constants/pdamConfig';
+import { AccessorySymbol } from '../utils/accessorySymbols';
 import { apiFetch } from '../utils/apiFetch';
 
 export default function AccessoryFormModal({
@@ -217,17 +218,25 @@ export default function AccessoryFormModal({
               <label className="mb-1 block text-xs font-semibold text-slate-700">
                 Jenis Aksesoris / Bangunan
               </label>
-              <select
-                value={form.sub_type}
-                onChange={(e) => updateField('sub_type', e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
-              >
-                {subTypeItems.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.value} ({item.short})
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <div
+                  title={`Pratinjau simbol peta: ${form.sub_type}`}
+                  className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50"
+                >
+                  <AccessorySymbol category={form.category} subType={form.sub_type} size={18} />
+                </div>
+                <select
+                  value={form.sub_type}
+                  onChange={(e) => updateField('sub_type', e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 focus:border-teal-500 focus:outline-none"
+                >
+                  {subTypeItems.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.value} ({item.short})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 

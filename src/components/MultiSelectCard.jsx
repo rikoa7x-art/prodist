@@ -13,6 +13,7 @@ import {
   getAccessoryMeta,
   formatMeters,
 } from '../constants/pdamConfig';
+import { AccessorySymbol } from '../utils/accessorySymbols';
 
 export default function MultiSelectCard({
   selectedPipes = [],
@@ -130,12 +131,7 @@ export default function MultiSelectCard({
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span
-                    className="inline-flex shrink-0 items-center justify-center rounded px-1 py-0.5 text-[8.5px] font-extrabold text-white"
-                    style={{ backgroundColor: meta.color }}
-                  >
-                    {meta.short}
-                  </span>
+                  <AccessorySymbol category={a.category} subType={a.sub_type} size={14} />
                   <span className="font-mono text-[11px] font-bold text-teal-700">
                     {a.code}
                   </span>

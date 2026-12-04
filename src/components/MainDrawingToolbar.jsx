@@ -33,6 +33,7 @@ import {
   NETWORK_TYPES,
   formatMeters,
 } from '../constants/pdamConfig';
+import { AccessorySymbol } from '../utils/accessorySymbols';
 
 export const QUICK_ACCESSORY_PRESETS = [
   { category: 'Valve', sub_type: 'Gate Valve', short: 'GV', label: 'Gate Valve', color: '#dc2626' },
@@ -573,12 +574,11 @@ export default function MainDrawingToolbar({
                       : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <span
-                    className="inline-flex h-3.5 items-center justify-center rounded px-1 text-[8px] font-extrabold text-white"
-                    style={{ backgroundColor: preset.color }}
-                  >
-                    {preset.short}
-                  </span>
+                  <AccessorySymbol
+                    category={preset.category}
+                    subType={preset.sub_type}
+                    size={14}
+                  />
                   <span>{preset.label}</span>
                 </button>
               );

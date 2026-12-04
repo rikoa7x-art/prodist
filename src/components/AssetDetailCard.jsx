@@ -5,6 +5,7 @@ import {
   getAccessoryMeta,
   formatMeters,
 } from '../constants/pdamConfig';
+import { AccessorySymbol } from '../utils/accessorySymbols';
 
 export default function AssetDetailCard({
   selectedAsset,
@@ -124,8 +125,11 @@ export default function AssetDetailCard({
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3">
             <div>
               <div className="text-[10px] text-slate-400">Jenis Komponen</div>
-              <div className="font-bold text-slate-800">
-                {accMeta?.value} ({accMeta?.short})
+              <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                <AccessorySymbol category={item.category} subType={item.sub_type} size={15} />
+                <span>
+                  {accMeta?.value} ({accMeta?.short})
+                </span>
               </div>
             </div>
             <div>

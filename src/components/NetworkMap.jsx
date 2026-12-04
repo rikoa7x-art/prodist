@@ -46,61 +46,12 @@ import {
   findAssetsInMarqueeBox,
   computeSelectionBounds,
 } from '../utils/selectionGeometry';
-
-function buildAccessoryIconHtml(acc, isSelected, isEraserHover = false) {
-  const meta = getAccessoryMeta(acc.category, acc.sub_type);
-  const isIssue = acc.condition === 'Rusak / Bocor' || acc.condition === 'Perlu Perawatan / Macet';
-  const issueColor = acc.condition === 'Rusak / Bocor' ? '#ef4444' : '#f59e0b';
-  const borderRadius =
-    acc.category === 'Valve'
-      ? '9999px'
-      : acc.category === 'Fasilitas Utama'
-        ? '8px'
-        : '6px';
-  const size = acc.category === 'Fasilitas Utama' ? 32 : 28;
-  const ring = isEraserHover
-    ? '0 0 0 4px rgba(239, 68, 68, 0.65), 0 4px 10px rgba(15,23,42,0.35)'
-    : isSelected
-      ? '0 0 0 4px rgba(14, 165, 233, 0.55), 0 4px 10px rgba(15,23,42,0.35)'
-      : '0 2px 6px rgba(15,23,42,0.35)';
-
-  return `
-    <div style="
-      position: relative;
-      width: ${size}px;
-      height: ${size}px;
-      background: ${meta.color};
-      color: #ffffff;
-      border: 2px solid #ffffff;
-      border-radius: ${borderRadius};
-      box-shadow: ${ring};
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 9.5px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      transform: ${isSelected ? 'scale(1.18)' : 'scale(1)'};
-      transition: transform 0.15s ease;
-    ">
-      ${meta.short}
-      ${
-        isIssue
-          ? `<span style="
-              position: absolute;
-              top: -4px;
-              right: -4px;
-              width: 10px;
-              height: 10px;
-              border-radius: 9999px;
-              background: ${issueColor};
-              border: 1.5px solid #ffffff;
-            "></span>`
-          : ''
-      }
-    </div>
-  `;
-}
+import {
+  AccessorySymbol,
+  buildAccessoryMapIconHtml,
+  computeAccessoryRotationDeg,
+  getAccessoryMapIconMetrics,
+} from '../utils/accessorySymbols';
 
 function flattenSegments(segments) {
   if (!segments || segments.length === 0) return [];
@@ -1190,7 +1141,7 @@ const NetworkMap = forwardRef(function NetworkMap(
     pipeStyle,
   ]);
 
-  // Render Base Accessories Layer
+  // Render Base Accessories Layer (Static small symbol icons across zoom levels)
   useEffect(() => {
     const group = accessoriesLayerRef.current;
     if (!group) return;
@@ -1200,11 +1151,17 @@ const NetworkMap = forwardRef(function NetworkMap(
 
     for (const acc of accessories) {
       if (mode === 'move_accessory' && movingAccessory?.id === acc.id) continue;
+      const metrics = getAccessoryMapIconMetrics(acc.category);
+      const rotationDeg = computeAccessoryRotationDeg(acc, allPipes);
       const icon = L.divIcon({
         className: 'custom-div-icon',
-        html: buildAccessoryIconHtml(acc, false, mode === 'eraser'),
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
+        html: buildAccessoryMapIconHtml(acc, {
+          isSelected: false,
+          isEraserHover: mode === 'eraser',
+          rotationDeg,
+        }),
+        iconSize: metrics.iconSize,
+        iconAnchor: metrics.iconAnchor,
       });
 
       const marker = L.marker([acc.lat, acc.lng], { icon });
@@ -1219,7 +1176,7 @@ const NetworkMap = forwardRef(function NetworkMap(
                 : '';
         marker.bindTooltip(
           `${prefix}<b>${escapeHtml(acc.code)}</b> — ${escapeHtml(acc.sub_type)}<br/>${escapeHtml(acc.name)} ${acc.size_spec ? `(${escapeHtml(acc.size_spec)})` : ''}`,
-          { direction: 'top', offset: [0, -12] }
+          { direction: 'top', offset: [0, -9] }
         );
       }
 
@@ -1246,7 +1203,7 @@ const NetworkMap = forwardRef(function NetworkMap(
 
       marker.addTo(group);
     }
-  }, [accessories, showAccessories, mode, movingAccessory]);
+  }, [accessories, allPipes, showAccessories, mode, movingAccessory]);
 
   // Render Dedicated Multi-Selection Halos, Bounding Box, & Live Group Drag Preview
   useEffect(() => {
@@ -1313,20 +1270,26 @@ const NetworkMap = forwardRef(function NetworkMap(
         if (mode === 'move_accessory' && movingAccessory?.id === acc.id) continue;
 
         L.circleMarker([acc.lat, acc.lng], {
-          radius: 19,
+          radius: 11,
           color: inMarquee && !inSelection ? '#22c55e' : '#0ea5e9',
-          weight: 3,
+          weight: 2.2,
           fillColor: '#38bdf8',
-          fillOpacity: isMovingGroup ? 0.08 : 0.22,
+          fillOpacity: isMovingGroup ? 0.08 : 0.2,
           interactive: false,
         }).addTo(group);
 
         if (isMovingGroup && inSelection) {
+          const metrics = getAccessoryMapIconMetrics(acc.category);
+          const rotationDeg = computeAccessoryRotationDeg(acc, allPipes);
           const ghostIcon = L.divIcon({
             className: 'custom-div-icon',
-            html: buildAccessoryIconHtml(acc, true, false),
-            iconSize: [30, 30],
-            iconAnchor: [15, 15],
+            html: buildAccessoryMapIconHtml(acc, {
+              isSelected: true,
+              rotationDeg,
+              opacity: 0.9,
+            }),
+            iconSize: metrics.iconSize,
+            iconAnchor: metrics.iconAnchor,
           });
           L.marker([acc.lat + dLat, acc.lng + dLng], {
             icon: ghostIcon,
@@ -1432,6 +1395,7 @@ const NetworkMap = forwardRef(function NetworkMap(
     mode,
     editingPipe,
     movingAccessory,
+    allPipes,
     pipeStyle,
   ]);
 
@@ -1688,18 +1652,48 @@ const NetworkMap = forwardRef(function NetworkMap(
       });
     }
 
+    if (mode === 'place_accessory' && cursorPoint && selectedAccPreset) {
+      const previewAcc = {
+        category: selectedAccPreset.category,
+        sub_type: selectedAccPreset.sub_type,
+        condition: 'Baik',
+        lat: cursorPoint[0],
+        lng: cursorPoint[1],
+      };
+      const metrics = getAccessoryMapIconMetrics(previewAcc.category);
+      const rotationDeg = computeAccessoryRotationDeg(previewAcc, visiblePipes);
+      const previewIcon = L.divIcon({
+        className: 'custom-div-icon',
+        html: buildAccessoryMapIconHtml(previewAcc, {
+          isSelected: true,
+          rotationDeg,
+          opacity: 0.85,
+        }),
+        iconSize: metrics.iconSize,
+        iconAnchor: metrics.iconAnchor,
+      });
+      L.marker(cursorPoint, { icon: previewIcon, interactive: false }).addTo(group);
+    }
+
     if (mode === 'move_accessory' && movingAccessory && moveLatLng) {
+      const movedAcc = {
+        ...movingAccessory,
+        lat: moveLatLng[0],
+        lng: moveLatLng[1],
+      };
+      const metrics = getAccessoryMapIconMetrics(movedAcc.category);
+      const rotationDeg = computeAccessoryRotationDeg(movedAcc, allPipes);
       const icon = L.divIcon({
         className: 'custom-div-icon',
-        html: buildAccessoryIconHtml(movingAccessory, true),
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
+        html: buildAccessoryMapIconHtml(movedAcc, { isSelected: true, rotationDeg }),
+        iconSize: metrics.iconSize,
+        iconAnchor: metrics.iconAnchor,
       });
       const marker = L.marker(moveLatLng, { icon, draggable: true });
       marker.bindTooltip('Geser ikon atau klik lokasi baru, lalu klik Simpan Posisi', {
         permanent: true,
         direction: 'top',
-        offset: [0, -16],
+        offset: [0, -11],
         className: 'draw-measure-tooltip',
       });
       marker.on('dragend', (ev) => {
@@ -1721,6 +1715,9 @@ const NetworkMap = forwardRef(function NetworkMap(
     editCoords,
     movingAccessory,
     moveLatLng,
+    selectedAccPreset,
+    visiblePipes,
+    allPipes,
     pipePreset.material,
     pipePreset.diameter_mm,
     drawMethod,
@@ -2370,24 +2367,25 @@ const NetworkMap = forwardRef(function NetworkMap(
             </div>
 
             <div className="border-t border-slate-100 pt-1.5">
-              <div className="mb-1 font-semibold text-slate-500">Simbol Aksesoris Utama</div>
-              <div className="grid grid-cols-2 gap-1 text-[10px]">
+              <div className="mb-1.5 font-semibold text-slate-500">Simbol Aksesoris Pipa</div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[10px]">
                 {[
-                  { short: 'GV', label: 'Gate Valve', color: '#dc2626' },
-                  { short: 'AV', label: 'Air Valve', color: '#0284c7' },
-                  { short: 'WO', label: 'Wash Out', color: '#d97706' },
-                  { short: 'PRV', label: 'PRV', color: '#9333ea' },
-                  { short: 'TEE', label: 'Tee / Fitting', color: '#0f766e' },
-                  { short: 'WM', label: 'Meter DMA', color: '#1d4ed8' },
-                  { short: 'FH', label: 'Fire Hydrant', color: '#b91c1c' },
-                  { short: 'RES', label: 'Reservoir/IPA', color: '#1e40af' },
+                  { category: 'Valve', sub_type: 'Gate Valve', label: 'Gate Valve' },
+                  { category: 'Valve', sub_type: 'Air Valve', label: 'Air Valve' },
+                  { category: 'Valve', sub_type: 'Wash Out', label: 'Wash Out' },
+                  { category: 'Valve', sub_type: 'PRV', label: 'PRV' },
+                  { category: 'Fitting', sub_type: 'Tee', label: 'Tee' },
+                  { category: 'Fitting', sub_type: 'Bend / Elbow', label: 'Bend / Elbow' },
+                  { category: 'Fitting', sub_type: 'Reducer', label: 'Reducer' },
+                  { category: 'Fitting', sub_type: 'End Cap', label: 'End Cap / Dop' },
+                  { category: 'Meter & Sensor', sub_type: 'Water Meter Induk (DMA)', label: 'Meter DMA' },
+                  { category: 'Fasilitas Utama', sub_type: 'Fire Hydrant', label: 'Fire Hydrant' },
+                  { category: 'Fasilitas Utama', sub_type: 'Rumah Pompa / Booster', label: 'Pompa' },
+                  { category: 'Fasilitas Utama', sub_type: 'Reservoir', label: 'Reservoir' },
                 ].map((s) => (
-                  <div key={s.short} className="flex items-center gap-1.5 text-slate-700">
-                    <span
-                      className="inline-flex h-4 w-5 shrink-0 items-center justify-center rounded text-[8px] font-bold text-white"
-                      style={{ backgroundColor: s.color }}
-                    >
-                      {s.short}
+                  <div key={s.sub_type} className="flex items-center gap-1.5 text-slate-700">
+                    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                      <AccessorySymbol category={s.category} subType={s.sub_type} size={14} />
                     </span>
                     <span className="truncate">{s.label}</span>
                   </div>

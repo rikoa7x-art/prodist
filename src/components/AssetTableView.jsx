@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { MapPin, Pencil, Trash2, Plus, GitCommitHorizontal, Disc, Layers } from 'lucide-react';
 import { getConditionBadgeClass, getAccessoryMeta } from '../constants/pdamConfig';
+import { AccessorySymbol } from '../utils/accessorySymbols';
 
 export default function AssetTableView({
   pipes,
@@ -282,13 +283,14 @@ export default function AssetTableView({
                       </td>
                       <td className="px-4 py-3 font-mono font-bold text-teal-700">{a.code}</td>
                       <td className="px-4 py-3">
-                        <span
-                          className="mr-1.5 inline-flex items-center justify-center rounded px-1.5 py-0.5 text-[9px] font-extrabold text-white"
-                          style={{ backgroundColor: meta.color }}
-                        >
-                          {meta.short}
-                        </span>
-                        <span className="font-semibold text-slate-800">{a.sub_type}</span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <AccessorySymbol
+                            category={a.category}
+                            subType={a.sub_type}
+                            size={15}
+                          />
+                          <span className="font-semibold text-slate-800">{a.sub_type}</span>
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-semibold text-slate-800">{a.name}</div>

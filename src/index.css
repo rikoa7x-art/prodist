@@ -55,6 +55,12 @@
   border: none !important;
 }
 
+.pdam-acc-marker {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  transform-origin: center center;
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
