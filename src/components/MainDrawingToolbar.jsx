@@ -26,6 +26,7 @@ import {
   Loader2,
   ArrowLeftFromLine,
   ArrowRightFromLine,
+  ChevronUp,
 } from 'lucide-react';
 import {
   PIPE_MATERIALS,
@@ -139,6 +140,7 @@ export default function MainDrawingToolbar({
   mergeFirstPipe,
   measureLengthMeters,
   onResetMeasure,
+  onCollapseToolbar,
 }) {
   const isDrawingRoad = mode === 'draw_pipe' && drawMethod === 'road' && !gpsTrackingActive;
   const isDrawingStraight =
@@ -152,9 +154,9 @@ export default function MainDrawingToolbar({
       {/* ================================================================= */}
       {/* BARIS 1: TOOLSET UTAMA GAMBAR, EDITING, UNDO/REDO, & HAPUS        */}
       {/* ================================================================= */}
-      <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5">
+      <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-2.5 py-1.5 md:flex-wrap md:px-3">
         {/* GRUP 1: ALAT PILIH & GAMBAR */}
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/90 bg-slate-200/50 p-1">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 rounded-xl border border-slate-200/90 bg-slate-200/50 p-1 md:flex-wrap">
           <span className="hidden px-1 text-[10px] font-extrabold tracking-wider text-slate-400 uppercase 2xl:inline">
             Gambar
           </span>
@@ -204,7 +206,7 @@ export default function MainDrawingToolbar({
         </div>
 
         {/* GRUP 2: ALAT EDITING JARINGAN */}
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/90 bg-slate-200/50 p-1">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 rounded-xl border border-slate-200/90 bg-slate-200/50 p-1 md:flex-wrap">
           <span className="hidden px-1 text-[10px] font-extrabold tracking-wider text-slate-400 uppercase 2xl:inline">
             Edit
           </span>
@@ -265,7 +267,7 @@ export default function MainDrawingToolbar({
         </div>
 
         {/* GRUP 3: UNDO, REDO, HAPUS, SNAP, UKUR */}
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/90 bg-slate-200/50 p-1">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 rounded-xl border border-slate-200/90 bg-slate-200/50 p-1 md:flex-wrap">
           <ToolButton
             active={false}
             disabled={!canUndo}
@@ -414,20 +416,32 @@ export default function MainDrawingToolbar({
             </button>
           </div>
         )}
+
+        {onCollapseToolbar && (
+          <button
+            type="button"
+            onClick={onCollapseToolbar}
+            title="Sembunyikan Toolbar Alat Gambar"
+            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 shadow-2xs hover:bg-slate-100 hover:text-slate-900"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+            <span>Tutup Alat</span>
+          </button>
+        )}
       </div>
 
       {/* ================================================================= */}
       {/* BARIS 2: BAR SPESIFIKASI PRESET AKTIF & PETUNJUK STATUS LANGSUNG  */}
       {/* ================================================================= */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 bg-white px-3 py-1.5 text-xs">
+      <div className="no-scrollbar flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-t border-slate-200/80 bg-white px-2.5 py-1.5 text-xs md:flex-wrap md:px-3">
         {/* KONTEKS A: PRESET PIPA (Tampil saat mode Pilih atau Gambar Pipa) */}
         {(mode === 'view' || mode === 'draw_pipe' || mode === 'pick_spec') && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-500">Preset Pipa:</span>
+          <div className="flex shrink-0 flex-nowrap items-center gap-1.5 md:flex-wrap">
+            <span className="shrink-0 text-[11px] font-bold text-slate-500">Preset Pipa:</span>
             <select
               value={pipePreset.material}
               onChange={(e) => setPipePreset((p) => ({ ...p, material: e.target.value }))}
-              className="rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-xs font-bold text-sky-800 focus:border-sky-500 focus:outline-none"
+              className="shrink-0 rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-xs font-bold text-sky-800 focus:border-sky-500 focus:outline-none"
               title="Material Pipa (HDPE, PVC, atau GIP untuk Jembatan Pipa)"
             >
               {PIPE_MATERIALS.map((m) => (
@@ -437,7 +451,7 @@ export default function MainDrawingToolbar({
               ))}
             </select>
 
-            <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <div className="flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-100 p-0.5 md:flex-wrap">
               {PIPE_DIAMETERS.map((d) => {
                 const isSelected = Number(pipePreset.diameter_mm) === d.mm;
                 return (
@@ -559,8 +573,8 @@ export default function MainDrawingToolbar({
 
         {/* KONTEKS B: PALET PASANG CEPAT AKSESORIS */}
         {mode === 'place_accessory' && (
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[11px] font-bold text-teal-700">Pilih Komponen:</span>
+          <div className="flex shrink-0 flex-nowrap items-center gap-1 md:flex-wrap">
+            <span className="mr-1 shrink-0 text-[11px] font-bold text-teal-700">Pilih Komponen:</span>
             {QUICK_ACCESSORY_PRESETS.map((preset) => {
               const active = selectedAccPreset.sub_type === preset.sub_type;
               return (
@@ -724,7 +738,7 @@ export default function MainDrawingToolbar({
         )}
 
         {/* STATUS LIVE KANAN */}
-        <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-500">
+        <div className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-slate-500">
           {isRouting && (
             <span className="flex items-center gap-1 font-semibold text-sky-600">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Menelusuri jalan...
@@ -762,7 +776,7 @@ export default function MainDrawingToolbar({
             </span>
           )}
           {(mode === 'view' || mode === 'box_select') && (
-            <span>
+            <span className="hidden lg:inline">
               {selectedCount > 1
                 ? `✨ ${selectedCount} objek terpilih (G = Geser Bersama • Delete = Hapus)`
                 : selectedAsset

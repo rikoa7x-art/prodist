@@ -12,6 +12,18 @@ import {
   RotateCcw,
   Download,
   Upload,
+  Wrench,
+  Eye,
+  EyeOff,
+  MoreVertical,
+  ChevronDown,
+  ChevronUp,
+  Zap,
+  FileText,
+  Undo2,
+  Radio,
+  Check,
+  X,
 } from 'lucide-react';
 import NetworkMap from './components/NetworkMap';
 import MainDrawingToolbar, { QUICK_ACCESSORY_PRESETS } from './components/MainDrawingToolbar';
@@ -56,6 +68,11 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(
     typeof window !== 'undefined' ? window.innerWidth >= 1080 : true
   );
+  const [toolbarOpen, setToolbarOpen] = useState(
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  const [uiMinimized, setUiMinimized] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarListTab, setSidebarListTab] = useState('pipes');
   const [toast, setToast] = useState('');
 
@@ -1474,128 +1491,284 @@ export default function App() {
   const canRedo = redoStack.length > 0;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100">
-      {/* Top Navbar */}
-      <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-2 text-white shadow-sm sm:px-4 print:hidden">
-        <div className="flex items-center gap-2.5">
-          {activeTab === 'map' && (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-100 supports-[height:100dvh]:h-[100dvh]">
+      {/* Top Navbar (Hidden when Fullscreen Map Mode / uiMinimized is active on Map tab) */}
+      {!(uiMinimized && activeTab === 'map') && (
+        <header className="z-30 flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-800 bg-slate-900 px-2.5 py-2 text-white shadow-sm sm:gap-2 sm:px-4 print:hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            {activeTab === 'map' && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((v) => !v)}
+                title="Buka/Tutup Daftar & Filter Aset"
+                className="shrink-0 rounded-lg bg-slate-800 p-2 text-slate-300 hover:bg-slate-700 hover:text-white"
+              >
+                {sidebarOpen ? (
+                  <PanelLeftClose className="h-4 w-4" />
+                ) : (
+                  <PanelLeftOpen className="h-4 w-4" />
+                )}
+              </button>
+            )}
+            <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500 shadow-inner sm:flex">
+              <Droplets className="h-4 w-4 text-white" />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-extrabold tracking-tight sm:text-sm">
+                  <span className="sm:hidden">SIJARING</span>
+                  <span className="hidden sm:inline">SIJARING PDAM</span>
+                </span>
+                <span className="hidden rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300 md:inline">
+                  WebGIS Studio
+                </span>
+              </div>
+              <div className="hidden max-w-[180px] truncate text-[11px] text-slate-400 md:block lg:max-w-xs">
+                {settings.org_name} • {settings.unit_name}
+              </div>
+            </div>
+          </div>
+
+          {/* Center View Switcher */}
+          <nav className="flex shrink-0 items-center rounded-xl bg-slate-800 p-0.5 sm:p-1">
             <button
               type="button"
-              onClick={() => setSidebarOpen((v) => !v)}
-              title="Buka/Tutup Daftar & Filter Aset"
-              className="rounded-lg bg-slate-800 p-2 text-slate-300 hover:bg-slate-700 hover:text-white"
+              onClick={() => setActiveTab('map')}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition sm:gap-1.5 sm:px-3 sm:text-xs ${
+                activeTab === 'map'
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white'
+              }`}
             >
-              {sidebarOpen ? (
-                <PanelLeftClose className="h-4 w-4" />
-              ) : (
-                <PanelLeftOpen className="h-4 w-4" />
-              )}
+              <MapIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:hidden">Peta</span>
+              <span className="hidden sm:inline">Peta GIS</span>
             </button>
-          )}
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500 shadow-inner">
-            <Droplets className="h-4 w-4 text-white" />
-          </div>
-          <div className="leading-tight">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-extrabold tracking-tight">SIJARING PDAM</span>
-              <span className="hidden rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300 md:inline">
-                WebGIS Studio
-              </span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('table')}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition sm:gap-1.5 sm:px-3 sm:text-xs ${
+                activeTab === 'table'
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:hidden">Tabel</span>
+              <span className="hidden sm:inline">Tabel Aset</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('summary')}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition sm:gap-1.5 sm:px-3 sm:text-xs ${
+                activeTab === 'summary'
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:hidden">Rekap</span>
+              <span className="hidden sm:inline">Rekap & Ekspor</span>
+            </button>
+          </nav>
+
+          {/* Right Controls: Toolbar Toggle, Hide UI (Fullscreen Map), Save/Import & Mobile Dropdown */}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {activeTab === 'map' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setToolbarOpen((v) => !v)}
+                  title={
+                    toolbarOpen
+                      ? 'Sembunyikan Toolbar Alat Gambar'
+                      : 'Tampilkan Toolbar Alat Gambar & Edit'
+                  }
+                  className={`flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+                    toolbarOpen
+                      ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/40 hover:bg-sky-500/30'
+                      : mapMode !== 'view'
+                        ? 'bg-amber-500 text-slate-950 shadow-xs hover:bg-amber-400'
+                        : 'bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white'
+                  }`}
+                >
+                  <Wrench className="h-3.5 w-3.5 shrink-0" />
+                  <span>Alat</span>
+                  {toolbarOpen ? (
+                    <ChevronUp className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUiMinimized(true);
+                    setSidebarOpen(false);
+                    setMobileMenuOpen(false);
+                  }}
+                  title="Sembunyikan Semua Menu & Toolbar (Mode Peta Layar Penuh)"
+                  className="rounded-xl bg-slate-800 p-2 text-slate-300 hover:bg-slate-700 hover:text-white"
+                >
+                  <EyeOff className="h-4 w-4" />
+                </button>
+              </>
+            )}
+
+            {/* Desktop Inline Actions */}
+            <div className="hidden items-center gap-1.5 lg:flex">
+              <button
+                type="button"
+                onClick={() => setSaveImportModal('save')}
+                title="Save As ke Komputer dalam format JSON, KML, atau GeoJSON (Ctrl+S)"
+                className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-sky-500"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Save As</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSaveImportModal('import')}
+                title="Impor Peta dari File KML, JSON, atau GeoJSON (Ctrl+O)"
+                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-500"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Impor</span>
+              </button>
+
+              <a
+                href={`${import.meta.env.BASE_URL}Tutorial-SIJARING-PDAM.pdf`}
+                target="_blank"
+                rel="noreferrer"
+                title="Buka Buku Tutorial Aplikasi (PDF)"
+                className="flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-slate-700 hover:text-white"
+              >
+                <BookOpen className="h-4 w-4" />
+                <span className="hidden xl:inline">Panduan PDF</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                title="Pengaturan Instansi & Manajemen Data"
+                className="rounded-xl bg-slate-800 p-2 text-slate-300 hover:bg-slate-700 hover:text-white"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
             </div>
-            <div className="max-w-[180px] truncate text-[11px] text-slate-400 sm:max-w-xs">
-              {settings.org_name} • {settings.unit_name}
+
+            {/* Mobile & Tablet Compact Overflow Menu */}
+            <div className="relative lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                title="Menu Lainnya (Save As, Impor, Panduan, Pengaturan)"
+                className="rounded-xl bg-slate-800 p-2 text-slate-200 hover:bg-slate-700 hover:text-white"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+
+              {mobileMenuOpen && (
+                <>
+                  <div
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="fixed inset-0 z-[1150]"
+                  />
+                  <div className="absolute right-0 z-[1200] mt-2 w-56 overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 p-1.5 text-xs text-slate-100 shadow-2xl">
+                    <div className="border-b border-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-400">
+                      <div className="truncate text-white">{settings.org_name}</div>
+                      <div className="truncate text-[10px]">{settings.unit_name}</div>
+                    </div>
+
+                    {activeTab === 'map' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolbarOpen((v) => !v);
+                            setMobileMenuOpen(false);
+                          }}
+                          className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold hover:bg-slate-800"
+                        >
+                          <Wrench className="h-4 w-4 text-sky-400" />
+                          <span>{toolbarOpen ? 'Sembunyikan Toolbar Alat' : 'Tampilkan Toolbar Alat'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUiMinimized(true);
+                            setSidebarOpen(false);
+                            setMobileMenuOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold hover:bg-slate-800"
+                        >
+                          <EyeOff className="h-4 w-4 text-amber-400" />
+                          <span>Mode Peta Layar Penuh</span>
+                        </button>
+                        <div className="my-1 border-t border-slate-800" />
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSaveImportModal('save');
+                        setMobileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold hover:bg-slate-800"
+                    >
+                      <Download className="h-4 w-4 text-sky-400" />
+                      <span>Save As (Simpan File)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSaveImportModal('import');
+                        setMobileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold hover:bg-slate-800"
+                    >
+                      <Upload className="h-4 w-4 text-emerald-400" />
+                      <span>Impor File Peta</span>
+                    </button>
+
+                    <a
+                      href={`${import.meta.env.BASE_URL}Tutorial-SIJARING-PDAM.pdf`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold hover:bg-slate-800"
+                    >
+                      <BookOpen className="h-4 w-4 text-sky-300" />
+                      <span>Panduan Aplikasi (PDF)</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsOpen(true);
+                        setMobileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold hover:bg-slate-800"
+                    >
+                      <Settings className="h-4 w-4 text-slate-300" />
+                      <span>Pengaturan Instansi</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
-        </div>
-
-        {/* Center View Switcher */}
-        <nav className="flex items-center rounded-xl bg-slate-800 p-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('map')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-              activeTab === 'map'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <MapIcon className="h-3.5 w-3.5" />
-            <span>Peta GIS</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('table')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-              activeTab === 'table'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Table2 className="h-3.5 w-3.5" />
-            <span>Tabel Aset</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('summary')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-              activeTab === 'summary'
-                ? 'bg-sky-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <BarChart3 className="h-3.5 w-3.5" />
-            <span>Rekap & Ekspor</span>
-          </button>
-        </nav>
-
-        {/* Save As, Import, Manual & Settings */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSaveImportModal('save')}
-            title="Save As ke Komputer dalam format JSON, KML, atau GeoJSON (Ctrl+S)"
-            className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-sky-500"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Save As</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSaveImportModal('import')}
-            title="Impor Peta dari File KML, JSON, atau GeoJSON (Ctrl+O)"
-            className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-500"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>Impor</span>
-          </button>
-
-          <a
-            href={`${import.meta.env.BASE_URL}Tutorial-SIJARING-PDAM.pdf`}
-            target="_blank"
-            rel="noreferrer"
-            title="Buka Buku Tutorial Aplikasi (PDF)"
-            className="flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-slate-700 hover:text-white"
-          >
-            <BookOpen className="h-4 w-4" />
-            <span className="hidden lg:inline">Panduan PDF</span>
-          </a>
-
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            title="Pengaturan Instansi & Manajemen Data"
-            className="rounded-xl bg-slate-800 p-2 text-slate-300 hover:bg-slate-700 hover:text-white"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* ===================================================================== */}
-      {/* ALWAYS-VISIBLE MAIN DRAWING & EDITING TOOLSET BAR ON MAP PAGE         */}
+      {/* COLLAPSIBLE MAIN DRAWING & EDITING TOOLSET BAR ON MAP PAGE            */}
       {/* ===================================================================== */}
-      {activeTab === 'map' && (
+      {activeTab === 'map' && toolbarOpen && !uiMinimized && (
         <MainDrawingToolbar
           mode={mapMode}
           setMode={handleChangeMode}
@@ -1658,6 +1831,7 @@ export default function App() {
           mergeFirstPipe={mergeFirstPipe}
           measureLengthMeters={liveDrawState.measureLengthMeters}
           onResetMeasure={() => mapComponentRef.current?.resetMeasure()}
+          onCollapseToolbar={() => setToolbarOpen(false)}
         />
       )}
 
@@ -1982,7 +2156,148 @@ export default function App() {
                 Number(settings.default_lng) || 107.6098,
               ]}
               defaultZoom={Number(settings.default_zoom) || 15}
+              uiHidden={uiMinimized}
             />
+
+            {/* Floating Restore Button when Fullscreen Map Mode (uiMinimized) is Active */}
+            {uiMinimized && (
+              <div className="pointer-events-auto absolute top-3 right-3 z-[500] flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUiMinimized(false);
+                    setToolbarOpen(true);
+                  }}
+                  title="Tampilkan Menu & Buka Alat Gambar"
+                  className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/90 px-3 py-2 text-xs font-bold text-sky-300 shadow-xl backdrop-blur hover:bg-slate-800 hover:text-white"
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  <span>Alat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUiMinimized(false)}
+                  title="Tampilkan Kembali Menu Utama"
+                  className="flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/90 px-3.5 py-2 text-xs font-bold text-white shadow-xl backdrop-blur hover:bg-slate-800"
+                >
+                  <Eye className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Tampilkan Menu</span>
+                </button>
+              </div>
+            )}
+
+            {/* Compact Floating Action Pill when Actively Drawing/Editing while Toolbar is Hidden */}
+            {(!toolbarOpen || uiMinimized) && mapMode !== 'view' && (
+              <div className="pointer-events-auto absolute bottom-8 left-1/2 z-[495] flex max-w-[calc(100%-5.5rem)] -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-slate-700/80 bg-slate-900/95 px-3 py-2 text-xs text-white shadow-2xl backdrop-blur">
+                <span className="truncate font-bold text-sky-300">
+                  {mapMode === 'draw_pipe'
+                    ? liveDrawState.gpsTrackingActive
+                      ? `GPS (${formatMeters(liveDrawState.drawnLengthMeters)})`
+                      : liveDrawState.drawPointsCount >= 2
+                        ? formatMeters(liveDrawState.drawnLengthMeters)
+                        : drawMethod === 'road'
+                          ? 'Pipa Jalan'
+                          : 'Pipa Lurus'
+                    : mapMode === 'place_accessory'
+                      ? `+ ${selectedAccPreset.label}`
+                      : mapMode === 'edit_pipe_geom'
+                        ? `Edit ${editingPipeGeom?.code || 'Titik'}`
+                        : mapMode === 'move_accessory'
+                          ? `Geser ${movingAccessory?.code || 'Aset'}`
+                          : mapMode === 'split_pipe'
+                            ? 'Potong Pipa'
+                            : mapMode === 'merge_pipe'
+                              ? 'Gabung Pipa'
+                              : mapMode === 'eraser'
+                                ? 'Hapus Cepat'
+                                : mapMode === 'measure'
+                                  ? `Ukur: ${formatMeters(liveDrawState.measureLengthMeters)}`
+                                  : 'Mode Aktif'}
+                </span>
+
+                {mapMode === 'draw_pipe' && liveDrawState.gpsTrackingActive && (
+                  <button
+                    type="button"
+                    onClick={handleToggleGpsTrack}
+                    className="flex shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white hover:bg-rose-500"
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    <span>Stop</span>
+                  </button>
+                )}
+
+                {mapMode === 'draw_pipe' && liveDrawState.drawPointsCount >= 2 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={liveDrawState.isRouting}
+                      onClick={() => mapComponentRef.current?.finishQuickDraw()}
+                      className="flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-extrabold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      <span>Simpan</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={liveDrawState.isRouting}
+                      onClick={() => mapComponentRef.current?.finishDetailDraw()}
+                      className="flex shrink-0 items-center gap-1 rounded-lg bg-slate-700 px-2 py-1 font-bold text-slate-100 hover:bg-slate-600"
+                      title="Simpan + Isi Detail"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
+
+                {mapMode === 'draw_pipe' && liveDrawState.segmentsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleGlobalUndo}
+                    className="rounded-lg bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700"
+                    title="Undo Titik Terakhir"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                {mapMode === 'edit_pipe_geom' && editingPipeGeom && (
+                  <button
+                    type="button"
+                    onClick={() => mapComponentRef.current?.saveCurrentVertexEdit()}
+                    className="flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-extrabold text-white hover:bg-emerald-500"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Simpan</span>
+                  </button>
+                )}
+
+                {mapMode === 'move_accessory' && movingAccessory && (
+                  <button
+                    type="button"
+                    onClick={() => mapComponentRef.current?.saveCurrentMoveAccessory()}
+                    className="flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-extrabold text-white hover:bg-emerald-500"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Simpan</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (mapMode === 'draw_pipe' && mapComponentRef.current?.hasActiveDrawSegments()) {
+                      mapComponentRef.current.clearDrawSegments();
+                    } else {
+                      handleChangeMode('view');
+                    }
+                  }}
+                  title="Selesai / Batalkan Mode Aktif"
+                  className="rounded-lg bg-rose-500/20 p-1.5 text-rose-300 hover:bg-rose-600 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
 
             {(mapMode === 'view' || mapMode === 'box_select') &&
               totalSelectedCount === 1 &&

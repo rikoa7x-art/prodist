@@ -128,6 +128,7 @@ const NetworkMap = forwardRef(function NetworkMap(
     flyToTarget,
     defaultCenter,
     defaultZoom,
+    uiHidden = false,
   },
   ref
 ) {
@@ -157,6 +158,7 @@ const NetworkMap = forwardRef(function NetworkMap(
     typeof window !== 'undefined' ? window.innerWidth >= 960 : false
   );
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   // Marquee Box Selection & Group Drag-Move states
   const [marqueeRect, setMarqueeRect] = useState(null);
@@ -761,7 +763,17 @@ const NetworkMap = forwardRef(function NetworkMap(
       mapRef.current?.invalidateSize();
     }, 80);
     return () => clearTimeout(t);
-  }, [sidebarOpen, mode]);
+  }, [sidebarOpen, mode, uiHidden]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      mapRef.current?.invalidateSize();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Sync map panning & cursor style by mode
   useEffect(() => {
@@ -1881,106 +1893,128 @@ const NetworkMap = forwardRef(function NetworkMap(
       )}
 
       {/* Compact Top-Left Map Navigation & Layer Controls */}
-      <div
-        data-map-ui="true"
-        className="pointer-events-none absolute top-3 left-3 z-[480] flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5"
-      >
-        <div className="pointer-events-auto relative w-56 sm:w-64">
-          <form
-            onSubmit={handleSearchLocation}
-            className="flex items-center rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-md backdrop-blur"
-          >
-            <Search className="mr-1.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (!e.target.value) setSearchResults([]);
-              }}
-              placeholder="Cari jalan, kota, atau lat,lng..."
-              className="w-full bg-transparent text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setSearchResults([]);
-                }}
-                className="ml-1 text-slate-400 hover:text-slate-600"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </form>
-
-          {searchResults.length > 0 && (
-            <div className="mt-1 max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
-              {searchResults.map((item) => (
-                <button
-                  key={item.place_id}
-                  type="button"
-                  onClick={() => {
-                    mapRef.current?.flyTo([parseFloat(item.lat), parseFloat(item.lon)], 17, {
-                      duration: 0.6,
-                    });
-                    setSearchResults([]);
-                  }}
-                  className="block w-full border-b border-slate-100 px-3 py-2 text-left text-xs text-slate-700 last:border-none hover:bg-sky-50"
-                >
-                  <div className="line-clamp-2 font-medium">{item.display_name}</div>
-                </button>
-              ))}
-            </div>
+      {!uiHidden && (
+        <div
+          data-map-ui="true"
+          className="pointer-events-none absolute top-3 left-3 z-[480] flex max-w-[calc(100%-1.5rem)] flex-wrap items-start gap-1.5"
+        >
+          {/* Mobile Search Toggle Button (collapsed by default on small phones) */}
+          {!mobileSearchOpen && (
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen(true)}
+              title="Cari jalan, kota, atau koordinat"
+              className="pointer-events-auto flex items-center justify-center rounded-xl border border-slate-200 bg-white/95 p-2 text-slate-700 shadow-md backdrop-blur hover:bg-sky-50 hover:text-sky-700 sm:hidden"
+            >
+              <Search className="h-3.5 w-3.5 text-slate-600" />
+            </button>
           )}
-          {searching && (
-            <div className="mt-1 rounded-lg bg-white px-3 py-1.5 text-xs text-slate-500 shadow">
-              Mencari lokasi...
-            </div>
-          )}
-        </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleLocateUser}
-            title="Lokasi GPS Saya"
-            className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur hover:bg-sky-50 hover:text-sky-700"
-          >
-            <LocateFixed className="h-3.5 w-3.5 text-sky-600" />
-            <span className="hidden sm:inline">{gpsStatus || 'GPS'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleFitAll}
-            title="Tampilkan Seluruh Jaringan"
-            className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur hover:bg-sky-50 hover:text-sky-700"
-          >
-            <Maximize2 className="h-3.5 w-3.5 text-slate-600" />
-            <span className="hidden md:inline">Semua Aset</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowLabels((v) => !v)}
-            title="Tampilkan label kode & diameter pipa"
-            className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold shadow-md backdrop-blur transition ${
-              showLabels
-                ? 'border-sky-300 bg-sky-50/95 text-sky-800'
-                : 'border-slate-200 bg-white/95 text-slate-600 hover:bg-slate-50'
+          <div
+            className={`pointer-events-auto relative w-56 sm:block sm:w-64 ${
+              mobileSearchOpen ? 'block' : 'hidden'
             }`}
           >
-            <Tag className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Label</span>
-          </button>
-
-          {setPipeStyle && (
-            <div
-              className="flex items-center rounded-xl border border-slate-200 bg-white/95 px-1 py-0.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur"
-              title="Atur cepat ketebalan garis jaringan pipa"
+            <form
+              onSubmit={handleSearchLocation}
+              className="flex items-center rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-md backdrop-blur"
             >
+              <Search className="mr-1.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  if (!e.target.value) setSearchResults([]);
+                }}
+                placeholder="Cari jalan, kota, atau lat,lng..."
+                className="w-full bg-transparent text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none"
+              />
+              {(searchQuery || mobileSearchOpen) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (searchQuery) {
+                      setSearchQuery('');
+                      setSearchResults([]);
+                    } else {
+                      setMobileSearchOpen(false);
+                    }
+                  }}
+                  className="ml-1 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </form>
+
+            {searchResults.length > 0 && (
+              <div className="mt-1 max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+                {searchResults.map((item) => (
+                  <button
+                    key={item.place_id}
+                    type="button"
+                    onClick={() => {
+                      mapRef.current?.flyTo([parseFloat(item.lat), parseFloat(item.lon)], 17, {
+                        duration: 0.6,
+                      });
+                      setSearchResults([]);
+                      setMobileSearchOpen(false);
+                    }}
+                    className="block w-full border-b border-slate-100 px-3 py-2 text-left text-xs text-slate-700 last:border-none hover:bg-sky-50"
+                  >
+                    <div className="line-clamp-2 font-medium">{item.display_name}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+            {searching && (
+              <div className="mt-1 rounded-lg bg-white px-3 py-1.5 text-xs text-slate-500 shadow">
+                Mencari lokasi...
+              </div>
+            )}
+          </div>
+
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleLocateUser}
+              title="Lokasi GPS Saya"
+              className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur hover:bg-sky-50 hover:text-sky-700"
+            >
+              <LocateFixed className="h-3.5 w-3.5 text-sky-600" />
+              <span className="hidden sm:inline">{gpsStatus || 'GPS'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleFitAll}
+              title="Tampilkan Seluruh Jaringan"
+              className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur hover:bg-sky-50 hover:text-sky-700"
+            >
+              <Maximize2 className="h-3.5 w-3.5 text-slate-600" />
+              <span className="hidden md:inline">Semua Aset</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowLabels((v) => !v)}
+              title="Tampilkan label kode & diameter pipa"
+              className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold shadow-md backdrop-blur transition ${
+                showLabels
+                  ? 'border-sky-300 bg-sky-50/95 text-sky-800'
+                  : 'border-slate-200 bg-white/95 text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Tag className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Label</span>
+            </button>
+
+            {setPipeStyle && (
+              <div
+                className="hidden items-center rounded-xl border border-slate-200 bg-white/95 px-1 py-0.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur sm:flex"
+                title="Atur cepat ketebalan garis jaringan pipa"
+              >
               <button
                 type="button"
                 onClick={() =>
@@ -2043,7 +2077,7 @@ const NetworkMap = forwardRef(function NetworkMap(
             </button>
 
             {layerMenuOpen && (
-              <div className="absolute right-0 mt-1.5 max-h-[calc(100vh-5.5rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:left-0 sm:right-auto">
+              <div className="fixed right-3 left-3 mt-1.5 max-h-[70vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl sm:absolute sm:right-auto sm:left-0 sm:max-h-[calc(100vh-5.5rem)] sm:w-80">
                 {/* Layer Fungsi Jaringan Pipa (Checklist) */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-1">
@@ -2275,8 +2309,10 @@ const NetworkMap = forwardRef(function NetworkMap(
           </div>
         </div>
       </div>
+      )}
 
       {/* Bottom-Left Collapsible Legend */}
+      {!uiHidden && (
       <div
         data-map-ui="true"
         className="pointer-events-auto absolute bottom-8 left-3 z-[450] max-w-[235px] rounded-xl border border-slate-200/90 bg-white/95 shadow-lg backdrop-blur"
@@ -2395,6 +2431,7 @@ const NetworkMap = forwardRef(function NetworkMap(
           </div>
         )}
       </div>
+      )}
     </div>
   );
 });
